@@ -1,0 +1,10 @@
+node_modules/
+dist/
+public/refs/
+.edgeone/
+.DS_Store
+Thumbs.db
+*.log
+*.local
+.env
+.env.*

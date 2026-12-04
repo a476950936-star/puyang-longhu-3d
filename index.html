@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>Puyang · 河南濮阳</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="canvas-container" aria-label="河南濮阳龙湖 3D 样板间画布"></div>
+
+      <!-- 左上角极简透明字标，零底框 -->
+      <header id="brand-header" aria-live="polite">
+        <div class="brand-title">Puyang <span class="brand-dot">·</span> 河南濮阳</div>
+      </header>
+
+      <!-- 转场柔和淡入淡出遮罩 -->
+      <div id="scene-fade" aria-hidden="true"></div>
+
+      <!-- 录制倒计时极简指示 -->
+      <div id="record-indicator" hidden aria-live="polite">
+        <span class="rec-dot"></span>
+        <span id="record-text">正在横屏录屏 00:00（点击停止保存）</span>
+      </div>
+
+      <!-- 隐藏 UI 后的轻量恢复按钮（桌面亦可按 H 键切换） -->
+      <button id="restore-ui-btn" type="button" aria-label="恢复控制栏 (快捷键 H)">显示界面 · H</button>
+
+      <!-- 底部居中极简悬浮胶囊控制栏（由 bottomBar.ts 填充交互） -->
+      <nav id="bottom-capsule" aria-label="龙湖视角与光影控制"></nav>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
