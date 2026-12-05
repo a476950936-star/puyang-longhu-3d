@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import type { TimeOfDayState } from './sky';
 import type { SeasonState } from './season';
 
-// 共享 3 档卡通梯度贴图（暗部 105、中调 185、亮部 255，Nearest 过滤产生干净硬边层次）
-const GRADIENT_DATA = new Uint8Array([105, 185, 255]);
+// 共享 3 档清透卡通梯度贴图（柔和暗部 138、中调 204、亮部 255）
+const GRADIENT_DATA = new Uint8Array([138, 204, 255]);
 const sharedGradientMap = new THREE.DataTexture(GRADIENT_DATA, 3, 1, THREE.RedFormat);
 sharedGradientMap.minFilter = THREE.NearestFilter;
 sharedGradientMap.magFilter = THREE.NearestFilter;
@@ -19,14 +19,20 @@ export const toonUniforms = {
   uSnow: { value: 0 },
   uLandTint: { value: new THREE.Color('#ffffff') },
   uLandTintMix: { value: 0 },
+  uCloudShadowStrength: { value: 1.0 },
 };
 
 const DAY_RIM = new THREE.Color('#ffe6a8');
 const SUNSET_RIM = new THREE.Color('#ffa860');
 const NIGHT_RIM = new THREE.Color('#7aa8f0');
 
-/** 随昼夜与四季同步全局卡通着色参数 */
-export function updateToonUniforms(tod: TimeOfDayState, elapsed: number, season?: SeasonState): void {
+/** 随昼夜、雨雪与四季同步全局卡通着色参数 */
+export function updateToonUniforms(
+  tod: TimeOfDayState,
+  elapsed: number,
+  season?: SeasonState,
+  rainFactor = 0
+): void {
   toonUniforms.uTime.value = elapsed;
   toonUniforms.uSunDir.value.copy(tod.sunDirection);
   toonUniforms.uNight.value = tod.nightFactor;
@@ -36,8 +42,10 @@ export function updateToonUniforms(tod: TimeOfDayState, elapsed: number, season?
     .lerp(SUNSET_RIM, tod.sunsetFactor * 0.9)
     .lerp(NIGHT_RIM, tod.nightFactor);
 
-  const dayStr = THREE.MathUtils.lerp(0.45, 0.6, tod.sunsetFactor);
-  toonUniforms.uRimStrength.value = THREE.MathUtils.lerp(dayStr, 0.3, tod.nightFactor);
+  const dayStr = THREE.MathUtils.lerp(0.42, 0.58, tod.sunsetFactor);
+  toonUniforms.uRimStrength.value = THREE.MathUtils.lerp(dayStr, 0.28, tod.nightFactor);
+  toonUniforms.uCloudShadowStrength.value =
+    (1.0 - tod.nightFactor) * (1.0 - tod.sunsetFactor * 0.45) * (1.0 - rainFactor * 0.85);
 
   if (season) {
     toonUniforms.uSnow.value = season.snowAmount;
@@ -58,17 +66,50 @@ export interface ToonMatOptions {
   side?: THREE.Side;
   transparent?: boolean;
   opacity?: number;
+  alphaTest?: number;
   rim?: number;
   roofMask?: boolean;
   snow?: boolean;
   seasonLand?: boolean;
   wind?: 'none' | 'tree' | 'bush';
   fog?: boolean;
+  warmCool?: boolean;
+  foliageSSS?: boolean;
+  meadow?: boolean;
+  cloudShadow?: boolean;
 }
 
+const GLSL_NOISE_HELPERS = /* glsl */ `
+float zHash21(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float zNoise2(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(zHash21(i), zHash21(i + vec2(1.0, 0.0)), f.x),
+    mix(zHash21(i + vec2(0.0, 1.0)), zHash21(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+float zFbm2(vec2 p) {
+  float v = 0.0;
+  float amp = 0.5;
+  for (int i = 0; i < 3; i++) {
+    v += amp * zNoise2(p);
+    p *= 2.04;
+    amp *= 0.5;
+  }
+  return v;
+}
+`;
+
 /**
- * 创建塞尔达风格 MeshToonMaterial：
- * - 单次 onBeforeCompile 注入：InstancedMesh 世界法线与坐标、树冠微风摆动、屋顶防夜间光点、冬季顶面奶油积雪、地形四季调色、暖色太阳边缘光
+ * 创建塞尔达/宫崎骏风格 MeshToonMaterial：
+ * - 支持暖光冷影着色、叶片透光 SSS、世界空间风过草野 FBM 草地、漂移移动云影、四季积雪
  */
 export function toonMat(opts: ToonMatOptions = {}): THREE.MeshToonMaterial {
   const mat = new THREE.MeshToonMaterial({
@@ -84,6 +125,7 @@ export function toonMat(opts: ToonMatOptions = {}): THREE.MeshToonMaterial {
     side: opts.side ?? THREE.FrontSide,
     transparent: opts.transparent ?? false,
     opacity: opts.opacity ?? 1.0,
+    alphaTest: opts.alphaTest ?? 0,
     fog: opts.fog ?? true,
   });
 
@@ -92,8 +134,12 @@ export function toonMat(opts: ToonMatOptions = {}): THREE.MeshToonMaterial {
   const snow = opts.snow ?? true;
   const seasonLand = opts.seasonLand ?? false;
   const wind = opts.wind ?? 'none';
+  const warmCool = opts.warmCool ?? true;
+  const foliageSSS = opts.foliageSSS ?? false;
+  const meadow = opts.meadow ?? false;
+  const cloudShadow = opts.cloudShadow ?? false;
 
-  const cacheKey = `zelda-toon-${rim.toFixed(2)}-${roofMask ? 1 : 0}-${snow ? 1 : 0}-${seasonLand ? 1 : 0}-${wind}`;
+  const cacheKey = `zelda-toon-${rim.toFixed(2)}-${roofMask ? 1 : 0}-${snow ? 1 : 0}-${seasonLand ? 1 : 0}-${wind}-${warmCool ? 1 : 0}-${foliageSSS ? 1 : 0}-${meadow ? 1 : 0}-${cloudShadow ? 1 : 0}`;
   mat.customProgramCacheKey = () => cacheKey;
 
   mat.onBeforeCompile = (shader) => {
@@ -105,6 +151,7 @@ export function toonMat(opts: ToonMatOptions = {}): THREE.MeshToonMaterial {
     shader.uniforms.uZSnow = toonUniforms.uSnow;
     shader.uniforms.uZLandTint = toonUniforms.uLandTint;
     shader.uniforms.uZLandTintMix = toonUniforms.uLandTintMix;
+    shader.uniforms.uZCloudShadow = toonUniforms.uCloudShadowStrength;
 
     const windUniform = wind !== 'none' ? 'uniform float uZTime;' : '';
     const windCode =
@@ -117,8 +164,8 @@ export function toonMat(opts: ToonMatOptions = {}): THREE.MeshToonMaterial {
           #endif
           float zSwayH = smoothstep(1.5, 5.2, position.y);
           float zPhase = zInstO.x * 0.14 + zInstO.z * 0.19 + position.y * 0.35;
-          transformed.x += sin(uZTime * 1.5 + zPhase) * 0.14 * zSwayH;
-          transformed.z += cos(uZTime * 1.25 + zPhase * 0.85) * 0.10 * zSwayH;
+          transformed.x += sin(uZTime * 1.65 + zPhase) * 0.16 * zSwayH;
+          transformed.z += cos(uZTime * 1.32 + zPhase * 0.85) * 0.12 * zSwayH;
         `
         : wind === 'bush'
           ? `
@@ -127,9 +174,10 @@ export function toonMat(opts: ToonMatOptions = {}): THREE.MeshToonMaterial {
             #else
               vec4 zInstO = modelMatrix * vec4(0.0, 0.0, 0.0, 1.0);
             #endif
-            float zSwayH = smoothstep(0.25, 1.4, position.y);
+            float zSwayH = smoothstep(0.18, 1.25, position.y);
             float zPhase = zInstO.x * 0.22 + zInstO.z * 0.24;
-            transformed.x += sin(uZTime * 1.8 + zPhase) * 0.06 * zSwayH;
+            transformed.x += sin(uZTime * 1.9 + zPhase) * 0.08 * zSwayH;
+            transformed.z += cos(uZTime * 1.55 + zPhase) * 0.05 * zSwayH;
           `
           : '';
 
@@ -170,6 +218,28 @@ export function toonMat(opts: ToonMatOptions = {}): THREE.MeshToonMaterial {
       ? `totalEmissiveRadiance *= smoothstep(0.62, 0.25, abs(vZWorldNormal.y));`
       : '';
 
+    const meadowCode = meadow
+      ? `
+        float zGrassGreenMask = step(0.65, vZWorldPos.y)
+          * (1.0 - smoothstep(660.0, 920.0, length(vZWorldPos.xz - vec2(60.0, -10.0))))
+          * smoothstep(0.01, 0.08, diffuseColor.g - diffuseColor.b);
+        if (zGrassGreenMask > 0.01) {
+          float zN1 = zFbm2(vZWorldPos.xz * 0.016 + vec2(3.1, -5.7));
+          float zN2 = zFbm2(vZWorldPos.xz * 0.058 - vec2(11.3, 7.9));
+          vec3 zColBright = vec3(0.659, 0.871, 0.259); // #a8de42 嫩黄绿
+          vec3 zColFresh  = vec3(0.369, 0.761, 0.251); // #5ec240 鲜草绿
+          vec3 zColDeep   = vec3(0.204, 0.588, 0.235); // #34963c 翠绿
+          vec3 zMeadowCol = mix(zColDeep, zColFresh, smoothstep(0.28, 0.62, zN1));
+          zMeadowCol = mix(zMeadowCol, zColBright, smoothstep(0.50, 0.82, zN1 * 0.65 + zN2 * 0.35));
+          // 风浪扫过草野的明亮高光带
+          float zWavePhase = dot(vZWorldPos.xz, normalize(vec2(0.85, 0.52))) * 0.055 - uZTime * 1.35;
+          float zWaveBand = smoothstep(0.25, 0.92, sin(zWavePhase) * 0.5 + 0.5);
+          zMeadowCol += vec3(0.10, 0.14, 0.02) * zWaveBand * (1.0 - uZNight * 0.85);
+          diffuseColor.rgb = mix(diffuseColor.rgb, zMeadowCol, zGrassGreenMask * 0.92);
+        }
+      `
+      : '';
+
     const seasonLandCode = seasonLand
       ? `
         float zLandMask = smoothstep(0.18, 1.05, vZWorldPos.y);
@@ -189,6 +259,41 @@ export function toonMat(opts: ToonMatOptions = {}): THREE.MeshToonMaterial {
         `
       : '';
 
+    const warmCoolCode = warmCool
+      ? `
+        vec3 zWN = normalize(vZWorldNormal);
+        vec3 zWL = normalize(uZSunDir);
+        float zSunLit = smoothstep(-0.10, 0.48, dot(zWN, zWL));
+        vec3 zCoolShadow = mix(vec3(0.74, 0.82, 1.12), vec3(0.84, 0.90, 1.04), uZNight);
+        vec3 zWarmLit = mix(vec3(1.06, 1.01, 0.92), vec3(0.96, 1.00, 1.06), uZNight);
+        reflectedLight.indirectDiffuse *= mix(zCoolShadow, zWarmLit, zSunLit);
+        reflectedLight.directDiffuse *= mix(vec3(0.86, 0.91, 1.10), zWarmLit, zSunLit);
+      `
+      : '';
+
+    const cloudShadowCode = cloudShadow
+      ? `
+        float zCF = zFbm2(vZWorldPos.xz * 0.0052 - vec2(uZTime * 0.022, uZTime * 0.009));
+        float zCloudMask = smoothstep(0.50, 0.70, zCF) * uZCloudShadow;
+        reflectedLight.directDiffuse *= mix(vec3(1.0), vec3(0.58, 0.70, 0.92), zCloudMask * 0.56);
+        reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(0.82, 0.89, 1.02), zCloudMask * 0.28);
+      `
+      : '';
+
+    const sssCode = foliageSSS
+      ? `
+        vec3 zVsss = normalize(cameraPosition - vZWorldPos);
+        vec3 zLsss = normalize(uZSunDir);
+        float zBack = pow(clamp(dot(-zVsss, zLsss), 0.0, 1.0), 3.0);
+        reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.94, 0.52) * (zBack * 0.44 * (1.0 - uZNight));
+      `
+      : '';
+
+    const keepDoubleSideNormal = foliageSSS
+      ? `#include <normal_fragment_begin>
+        normal = normalize(vNormal);`
+      : `#include <normal_fragment_begin>`;
+
     const rimCode =
       rim > 0.001
         ? `
@@ -202,10 +307,13 @@ export function toonMat(opts: ToonMatOptions = {}): THREE.MeshToonMaterial {
         `
         : '';
 
+    const needNoiseHelpers = meadow || cloudShadow;
+
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
+        uniform float uZTime;
         uniform vec3 uZSunDir;
         uniform vec3 uZRimColor;
         uniform float uZRimStrength;
@@ -213,12 +321,19 @@ export function toonMat(opts: ToonMatOptions = {}): THREE.MeshToonMaterial {
         uniform float uZSnow;
         uniform vec3 uZLandTint;
         uniform float uZLandTintMix;
+        uniform float uZCloudShadow;
         varying vec3 vZWorldNormal;
-        varying vec3 vZWorldPos;`
+        varying vec3 vZWorldPos;
+        ${needNoiseHelpers ? GLSL_NOISE_HELPERS : ''}`
+      )
+      .replace(
+        '#include <normal_fragment_begin>',
+        keepDoubleSideNormal
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
+        ${meadowCode}
         ${seasonLandCode}
         ${snowCode}`
       )
@@ -230,6 +345,9 @@ export function toonMat(opts: ToonMatOptions = {}): THREE.MeshToonMaterial {
       .replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
+        ${warmCoolCode}
+        ${cloudShadowCode}
+        ${sssCode}
         ${rimCode}`
       );
   };

@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import {
   ADMIN_CENTER_ORIGIN,
   BRIDGE_XS,
+  CC0_CITY_PLACEMENTS,
   DOCK_POS,
   DOCK_ROT_Y,
   LAND_Y,
@@ -13,12 +14,11 @@ import {
   WEST_WATERFRONT_SPECS,
   getAllUrbanBuildingSpecs,
   getBridgeDeckY,
-  northShoreZ,
-  southShoreZ,
+  getBridgeZBounds,
 } from './layout';
-import { getGroundHeight, createStylizedRoadTexture } from './terrain';
+import { getGroundHeight, createStylizedRoadTexture, createStylizedPlazaTexture } from './terrain';
 import { paintNoiseTexture, toonMat } from './toon';
-import { getHandDrawnWindowTextures, loadZeldaAsset } from './assets';
+import { loadCC0GlbTemplate, loadZeldaAsset } from './assets';
 import { createBoatMesh } from './boats';
 
 function prepGeo(g: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -44,7 +44,86 @@ function setVertexColor(g: THREE.BufferGeometry, hex: string): THREE.BufferGeome
   return g;
 }
 
-/** 移植高清透明背景中文牌匾 Canvas 纹理（用于「濮阳市政服务中心」招牌） */
+/** 建筑水平幕墙/条带玻璃纹理（浅灰蓝天空反射渐变 + 夜间整层暖金透光窗带，告别卡通格子贴图） */
+function createArchitecturalGlassTextures(): {
+  map: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+} {
+  const size = 512;
+  const cMap = document.createElement('canvas');
+  cMap.width = size;
+  cMap.height = size;
+  const ctx = cMap.getContext('2d')!;
+
+  const cEmit = document.createElement('canvas');
+  cEmit.width = size;
+  cEmit.height = size;
+  const eCtx = cEmit.getContext('2d')!;
+
+  // 白天使用接近纯白的清亮天空反射渐变，避免顶点着色相乘后窗户发暗沉重
+  const gDay = ctx.createLinearGradient(0, 0, 0, size);
+  gDay.addColorStop(0, '#ffffff');
+  gDay.addColorStop(0.5, '#e8f2fa');
+  gDay.addColorStop(1, '#cde0ee');
+  ctx.fillStyle = gDay;
+  ctx.fillRect(0, 0, size, size);
+
+  // 细微建筑斜向天空反光带
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+  ctx.beginPath();
+  ctx.moveTo(size * 0.12, 0);
+  ctx.lineTo(size * 0.42, 0);
+  ctx.lineTo(size * 0.14, size);
+  ctx.lineTo(-size * 0.16, size);
+  ctx.closePath();
+  ctx.fill();
+
+  // 水平楼层微弱层间分隔与竖向玻璃胶缝
+  eCtx.fillStyle = '#000000';
+  eCtx.fillRect(0, 0, size, size);
+
+  const bands = 8;
+  const bandH = size / bands;
+  for (let b = 0; b < bands; b++) {
+    const by = b * bandH;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.fillRect(0, by, size, 5);
+
+    const cols = 6;
+    const colW = size / cols;
+    for (let c = 0; c < cols; c++) {
+      ctx.fillStyle = 'rgba(60, 82, 108, 0.22)';
+      ctx.fillRect(c * colW, by, 3, bandH);
+
+      const h = Math.sin((b + 1.1) * 31.7 + (c + 0.3) * 57.3) * 43758.5453;
+      if (h - Math.floor(h) > 0.56) {
+        const eg = eCtx.createLinearGradient(0, by + 6, 0, by + bandH - 4);
+        eg.addColorStop(0, '#ffe4a8');
+        eg.addColorStop(1, '#d99648');
+        eCtx.fillStyle = eg;
+        eCtx.fillRect(c * colW + 4, by + 7, colW - 8, bandH - 12);
+      }
+    }
+  }
+
+  const map = new THREE.CanvasTexture(cMap);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = 8;
+  map.needsUpdate = true;
+
+  const emissiveMap = new THREE.CanvasTexture(cEmit);
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+  emissiveMap.wrapS = THREE.RepeatWrapping;
+  emissiveMap.wrapT = THREE.RepeatWrapping;
+  emissiveMap.anisotropy = 8;
+  emissiveMap.needsUpdate = true;
+
+  return { map, emissiveMap };
+}
+
+/** 高清透明背景中文牌匾 Canvas 纹理（用于「濮阳市政服务中心」招牌） */
 function createChineseSignTexture(options: {
   text: string;
   width?: number;
@@ -119,35 +198,71 @@ function createLampPoolTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** 生成从 zMin 到 zMax 连续平滑铺设的拱桥路面曲带（与地面柏油路零落差无缝对接） */
+function createContinuousBridgeRoadGeometry(bx: number, width: number, zMin: number, zMax: number, segs = 40): THREE.BufferGeometry {
+  const hw = width * 0.5;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const totalLen = zMax - zMin;
+
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const z = THREE.MathUtils.lerp(zMin, zMax, t);
+    const y = getBridgeDeckY(bx, z) + 0.015;
+    const vCoord = (t * totalLen) / 8.0;
+    positions.push(bx - hw, y, z, bx + hw, y, z);
+    uvs.push(0, vCoord, 1, vCoord);
+  }
+  for (let i = 0; i < segs; i++) {
+    const i0 = i * 2;
+    indices.push(i0, i0 + 2, i0 + 1, i0 + 1, i0 + 2, i0 + 3);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 export interface ArchitectureHandle {
   group: THREE.Group;
   setNightFactor: (night: number) => void;
 }
 
-/** 创建全套塞尔达手绘玩具感城市建筑、4 座石拱桥、市政服务中心、红顶亭、游船码头与路灯 */
+/** 创建全套暖光冷影 3D 立体建筑群、零断层连续拱桥、市政服务中心、红顶亭、码头与路灯 */
 export function createZeldaArchitecture(): ArchitectureHandle {
   const group = new THREE.Group();
-  const winTex = getHandDrawnWindowTextures();
+  const archGlass = createArchitecturalGlassTextures();
 
-  // 4 组主建筑合并材质
-  const wallMat = toonMat({ vertexColors: true, map: paintNoiseTexture(1), rim: 0.9, roofMask: false });
-  const winMat = toonMat({
+  // 5 组建筑核心材质（wall/glass/trim/accent 全启用顶点着色，实现多样化外墙/玻璃/挑檐/屋顶风格混编）
+  const wallMat = toonMat({ vertexColors: true, map: paintNoiseTexture(1), rim: 0.62, roofMask: false });
+  const glassMat = toonMat({
     color: '#ffffff',
-    map: winTex.map,
-    emissive: '#ffd182',
-    emissiveMap: winTex.emissiveMap,
+    vertexColors: true,
+    map: archGlass.map,
+    emissive: '#ffd286',
+    emissiveMap: archGlass.emissiveMap,
     emissiveIntensity: 0,
-    rim: 0.6,
+    rim: 0.55,
     roofMask: true,
     snow: false,
   });
-  const roofMat = toonMat({ vertexColors: true, rim: 0.95, roofMask: false });
-  const trimMat = toonMat({ color: '#f4efe4', rim: 0.85, roofMask: false });
+  const trimMat = toonMat({ vertexColors: true, rim: 0.55, roofMask: false });
+  const accentMat = toonMat({ vertexColors: true, rim: 0.65, roofMask: false });
+  const plinthMat = toonMat({
+    color: '#ebe3d3',
+    map: createStylizedPlazaTexture(3),
+    rim: 0.2,
+    roofMask: false,
+  });
 
   const wallGeos: THREE.BufferGeometry[] = [];
-  const winGeos: THREE.BufferGeometry[] = [];
-  const roofGeos: THREE.BufferGeometry[] = [];
+  const glassGeos: THREE.BufferGeometry[] = [];
   const trimGeos: THREE.BufferGeometry[] = [];
+  const accentGeos: THREE.BufferGeometry[] = [];
+  const plinthGeos: THREE.BufferGeometry[] = [];
 
   const mat4 = new THREE.Matrix4();
   const quat = new THREE.Quaternion();
@@ -166,47 +281,224 @@ export function createZeldaArchitecture(): ArchitectureHandle {
     const g = prepGeo(rawGeo);
     g.translate(tx, ty, tz);
     g.applyMatrix4(m);
+    const needsColor = bucket !== plinthGeos;
     if (vColor) setVertexColor(g, vColor);
+    else if (needsColor && !g.attributes.color) setVertexColor(g, '#f6f0e4');
     bucket.push(g);
   };
 
-  // 为立面生成 0.15m 厚略凸出的窗板（仅贴前后左右 4 个竖直立面，禁止水平屋顶贴窗）
-  const pushFacadePanels = (
+  type RoofKind = 'parapet' | 'pitched' | 'crown' | 'pergola';
+  interface ArchPalette {
+    wall: string;
+    accent: string;
+    trim: string;
+    glass: string;
+    roofHex: string;
+    roof: RoofKind;
+    baySpacing: number;
+  }
+
+  const ARCH_PALETTES: Record<string, ArchPalette> = {
+    'ocean-office': {
+      wall: '#f6f9fc',
+      accent: '#dce5f0',
+      trim: '#e8eff6',
+      glass: '#72b2e6',
+      roofHex: '#7aa3c8',
+      roof: 'crown',
+      baySpacing: 4.8,
+    },
+    'chinese-slate': {
+      wall: '#fbf8f2',
+      accent: '#7c8691',
+      trim: '#6b7580',
+      glass: '#799bb4',
+      roofHex: '#5e6a77',
+      roof: 'pitched',
+      baySpacing: 5.8,
+    },
+    'terracotta-apt': {
+      wall: '#e8b29b',
+      accent: '#d4927a',
+      trim: '#fbf3e8',
+      glass: '#7ea2b3',
+      roofHex: '#876862',
+      roof: 'pitched',
+      baySpacing: 5.2,
+    },
+    'pearl-azure': {
+      wall: '#f5f7fa',
+      accent: '#d6e2ec',
+      trim: '#edf2f7',
+      glass: '#64a4d6',
+      roofHex: '#8cb0cc',
+      roof: 'pergola',
+      baySpacing: 4.7,
+    },
+    'slate-modern': {
+      wall: '#dce4ea',
+      accent: '#aebdc8',
+      trim: '#f4f7f9',
+      glass: '#6f99bc',
+      roofHex: '#92a4b2',
+      roof: 'parapet',
+      baySpacing: 5.5,
+    },
+    'ivory-mint': {
+      wall: '#f7f4ea',
+      accent: '#cfd9cf',
+      trim: '#fcfbf7',
+      glass: '#72aab6',
+      roofHex: '#9ab0a8',
+      roof: 'pergola',
+      baySpacing: 6.0,
+    },
+  };
+
+  /**
+   * 创建宽檐低坡歇山/双坡屋面几何（约 18° 缓坡 + 深挑檐，绝非彩色尖顶金字塔）
+   */
+  const createLowPitchedRoofGeo = (w: number, d: number, peakH: number): THREE.BufferGeometry => {
+    const hw = w * 0.5 + 1.1;
+    const hd = d * 0.5 + 1.1;
+    const shape = new THREE.Shape();
+    shape.moveTo(-hd, 0);
+    shape.lineTo(0, peakH);
+    shape.lineTo(hd, 0);
+    shape.closePath();
+    const g = new THREE.ExtrudeGeometry(shape, { depth: hw * 2, bevelEnabled: false });
+    const pos = g.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const sx = pos.getX(i); // -hd .. hd -> world Z
+      const sy = pos.getY(i); // 0 .. peakH -> world Y
+      const sz = pos.getZ(i); // 0 .. 2*hw -> world X
+      pos.setXYZ(i, -hw + sz, sy, sx);
+    }
+    g.computeVertexNormals();
+    return prepGeo(g);
+  };
+
+  /**
+   * 为一个建筑体量生成真实 3D 凹凸立面结构与差异化屋顶/玻璃着色
+   */
+  const pushSculptedTowerBlock = (
     w: number,
     h: number,
     d: number,
     cx: number,
-    cy: number,
+    baseY: number,
     cz: number,
     m: THREE.Matrix4,
-    uOff: number,
-    vOff: number
+    palette: ArchPalette,
+    isOffice: boolean,
+    hasBalconies: boolean,
+    withRoof = true
   ) => {
-    const faces: Array<{ fw: number; fh: number; px: number; py: number; pz: number; ry: number }> = [
-      { fw: Math.max(2, w - 1.8), fh: Math.max(2, h - 1.6), px: cx, py: cy, pz: cz + d * 0.5 + 0.04, ry: 0 },
-      { fw: Math.max(2, w - 1.8), fh: Math.max(2, h - 1.6), px: cx, py: cy, pz: cz - d * 0.5 - 0.04, ry: Math.PI },
-      { fw: Math.max(2, d - 1.8), fh: Math.max(2, h - 1.6), px: cx + w * 0.5 + 0.04, py: cy, pz: cz, ry: Math.PI * 0.5 },
-      { fw: Math.max(2, d - 1.8), fh: Math.max(2, h - 1.6), px: cx - w * 0.5 - 0.04, py: cy, pz: cz, ry: -Math.PI * 0.5 },
-    ];
-    for (const f of faces) {
-      const pg = prepGeo(new THREE.BoxGeometry(f.fw, f.fh, 0.14));
-      const uv = pg.attributes.uv as THREE.BufferAttribute;
-      const uScale = f.fw / 3.6 / 16;
-      const vScale = f.fh / 3.2 / 16;
-      for (let i = 0; i < uv.count; i++) {
-        uv.setXY(i, uv.getX(i) * uScale + uOff / 16, uv.getY(i) * vScale + vOff / 16);
+    // 1. 退缩玻璃幕墙内芯（按建筑色板赋予蓝海/暖茶/青灰/琥珀玻璃顶点色）
+    const glassGeo = prepGeo(new THREE.BoxGeometry(Math.max(2, w - 0.55), Math.max(2, h - 0.6), Math.max(2, d - 0.55)));
+    const uv = glassGeo.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < uv.count; i++) {
+      uv.setXY(i, uv.getX(i) * Math.max(1, w / 9), uv.getY(i) * Math.max(1, h / 14));
+    }
+    setVertexColor(glassGeo, palette.glass);
+    glassGeo.translate(cx, baseY + h * 0.5, cz);
+    glassGeo.applyMatrix4(m);
+    glassGeos.push(glassGeo);
+
+    // 2. 四角实体结构转角墙墩
+    const pierW = Math.min(2.6, w * 0.16);
+    const pierD = Math.min(2.6, d * 0.16);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        pushGeo(
+          wallGeos,
+          new THREE.BoxGeometry(pierW, h, pierD),
+          cx + sx * (w * 0.5 - pierW * 0.42),
+          baseY + h * 0.5,
+          cz + sz * (d * 0.5 - pierD * 0.42),
+          m,
+          palette.wall
+        );
       }
-      pg.rotateY(f.ry);
-      pg.translate(f.px, f.py, f.pz);
-      pg.applyMatrix4(m);
-      winGeos.push(pg);
+    }
+
+    // 3. 中部竖向窗间墙肋条（按色板节奏拉开开间密度）
+    const bayCount = Math.max(2, Math.round(w / palette.baySpacing));
+    for (let bi = 1; bi < bayCount; bi++) {
+      const rx = cx - w * 0.5 + (bi / bayCount) * w;
+      const ribThick = isOffice ? 0.44 : 1.02;
+      pushGeo(wallGeos, new THREE.BoxGeometry(ribThick, h, d + 0.18), rx, baseY + h * 0.5, cz, m, palette.wall);
+    }
+
+    // 4. 水平楼层挑檐与错层凸出阳台（每层 ~3.5m）
+    const floorH = 3.5;
+    const floors = Math.max(2, Math.floor(h / floorH));
+    for (let fl = 1; fl <= floors; fl++) {
+      const fy = baseY + fl * floorH;
+      if (fy > baseY + h + 0.1) break;
+      const isMajorBand = fl % 2 === 0 || isOffice;
+      const overhang = isMajorBand ? 0.56 : 0.28;
+      pushGeo(trimGeos, new THREE.BoxGeometry(w + overhang, 0.34, d + overhang), cx, fy, cz, m, palette.trim);
+
+      if (hasBalconies && !isOffice && fl < floors && fl % 2 === 1) {
+        const balW = Math.min(w * 0.34, 6.2);
+        for (const sideZ of [-1, 1]) {
+          const offsetX = cx + ((fl % 4 === 1 ? 1 : -1) * w * 0.16);
+          const bz = cz + sideZ * (d * 0.5 + 0.55);
+          pushGeo(trimGeos, new THREE.BoxGeometry(balW, 0.24, 1.15), offsetX, fy - 0.12, bz, m, palette.trim);
+          pushGeo(
+            accentGeos,
+            new THREE.BoxGeometry(balW - 0.1, 0.85, 0.16),
+            offsetX,
+            fy + 0.42,
+            cz + sideZ * (d * 0.5 + 1.05),
+            m,
+            palette.accent
+          );
+        }
+      }
+    }
+
+    // 5. 差异化屋顶收头（低坡歇山/玻璃皇冠/屋顶花架/现代女儿墙）
+    if (!withRoof) return;
+    const roofY = baseY + h;
+    pushGeo(trimGeos, new THREE.BoxGeometry(w + 0.85, 0.52, d + 0.85), cx, roofY + 0.26, cz, m, palette.trim);
+
+    if (palette.roof === 'pitched') {
+      const peakH = Math.min(4.2, Math.max(2.3, Math.min(w, d) * 0.22));
+      pushGeo(accentGeos, createLowPitchedRoofGeo(w, d, peakH), cx, roofY + 0.5, cz, m, palette.roofHex);
+      pushGeo(trimGeos, new THREE.BoxGeometry(w + 2.2, 0.22, 0.45), cx, roofY + peakH + 0.5, cz, m, palette.trim);
+    } else if (palette.roof === 'crown') {
+      const crownH = 3.8;
+      const cGlass = prepGeo(new THREE.BoxGeometry(w * 0.72, crownH, d * 0.72));
+      setVertexColor(cGlass, palette.glass);
+      cGlass.translate(cx, roofY + 0.5 + crownH * 0.5, cz);
+      cGlass.applyMatrix4(m);
+      glassGeos.push(cGlass);
+      pushGeo(trimGeos, new THREE.BoxGeometry(w * 0.82, 0.48, d * 0.82), cx, roofY + 0.5 + crownH + 0.24, cz, m, palette.trim);
+    } else if (palette.roof === 'pergola') {
+      pushGeo(wallGeos, new THREE.BoxGeometry(w + 0.35, 1.0, 0.5), cx, roofY + 0.8, cz + d * 0.5 - 0.1, m, palette.wall);
+      pushGeo(wallGeos, new THREE.BoxGeometry(w + 0.35, 1.0, 0.5), cx, roofY + 0.8, cz - d * 0.5 + 0.1, m, palette.wall);
+      pushGeo(accentGeos, new THREE.BoxGeometry(w * 0.42, 2.0, d * 0.44), cx, roofY + 1.2, cz, m, palette.accent);
+      const beamCount = 4;
+      for (let bi = 0; bi < beamCount; bi++) {
+        const bx = cx - w * 0.28 + (bi / (beamCount - 1)) * (w * 0.56);
+        pushGeo(trimGeos, new THREE.BoxGeometry(0.32, 0.32, d * 0.74), bx, roofY + 2.45, cz, m, palette.roofHex);
+      }
+    } else {
+      pushGeo(wallGeos, new THREE.BoxGeometry(w + 0.4, 1.25, 0.6), cx, roofY + 0.9, cz + d * 0.5 - 0.1, m, palette.wall);
+      pushGeo(wallGeos, new THREE.BoxGeometry(w + 0.4, 1.25, 0.6), cx, roofY + 0.9, cz - d * 0.5 + 0.1, m, palette.wall);
+      pushGeo(wallGeos, new THREE.BoxGeometry(0.6, 1.25, d), cx + w * 0.5 - 0.1, roofY + 0.9, cz, m, palette.wall);
+      pushGeo(wallGeos, new THREE.BoxGeometry(0.6, 1.25, d), cx - w * 0.5 + 0.1, roofY + 0.9, cz, m, palette.wall);
+      pushGeo(accentGeos, new THREE.BoxGeometry(w * 0.44, 2.2, d * 0.48), cx, roofY + 1.3, cz, m, palette.accent);
+      pushGeo(trimGeos, new THREE.BoxGeometry(w * 0.48, 0.36, d * 0.52), cx, roofY + 2.48, cz, m, palette.trim);
     }
   };
 
-  // --- 1. 全部城市住宅与塔楼（圆角厚实玩具感体块 + 手绘大窗 + 彩色坡顶/冠顶）---
+  // --- 1. 全部城市建筑与滨水商业楼群（清亮高明度 6 套色板，彻底告别土黄木头楼）---
   const buildingSpecs = getAllUrbanBuildingSpecs();
-  const warmWalls = ['#f1ebdc', '#edd7b8', '#ebd0be'];
-  const roofPalette = ['#d0603e', '#4fa7a0', '#5b7fb0'];
+  const officePaletteKeys = ['ocean-office', 'pearl-azure', 'slate-modern'];
+  const resPaletteKeys = ['chinese-slate', 'terracotta-apt', 'pearl-azure', 'slate-modern', 'ivory-mint'];
 
   buildingSpecs.forEach((b, idx) => {
     const gy = getGroundHeight(b.x, b.z);
@@ -214,166 +506,134 @@ export function createZeldaArchitecture(): ArchitectureHandle {
     quat.setFromEuler(new THREE.Euler(0, b.rotY ?? 0, 0));
     mat4.compose(posV, quat, scaleOne);
 
-    const isGlassOffice = b.style === 'glass-office';
-    const isGrey = b.style === 'grey-residential';
-    const wallHex = isGrey ? '#e3e8ee' : warmWalls[idx % warmWalls.length];
-    const baseHex = isGrey ? '#c8d2de' : '#d6bea0';
-    const roofHex = isGlassOffice ? '#4fa7a0' : isGrey ? '#4fa7a0' : roofPalette[idx % 2 === 0 ? 0 : 2];
-    const uOff = (idx * 3) % 16;
-    const vOff = (idx * 5) % 16;
+    const isOffice = b.style === 'glass-office';
+    const hash = Math.abs(Math.round(b.x * 13 + b.z * 7 + idx * 5));
+    const pKey = isOffice
+      ? officePaletteKeys[hash % officePaletteKeys.length]
+      : resPaletteKeys[hash % resPaletteKeys.length];
+    const pal = ARCH_PALETTES[pKey];
 
-    // 底部基座带
-    const baseH = Math.min(6.4, b.h * 0.14);
-    pushGeo(wallGeos, new RoundedBoxGeometry(b.w + 0.8, baseH, b.d + 0.8, 2, 0.55), 0, baseH * 0.5, 0, mat4, baseHex);
-    pushGeo(trimGeos, new RoundedBoxGeometry(b.w + 1.4, 0.72, b.d + 1.4, 2, 0.25), 0, baseH + 0.25, 0, mat4);
+    // 1a. 每栋楼底自带石材广场基座 + 人行道台缘
+    const plinthW = b.w + 8.6;
+    const plinthD = b.d + 8.2;
+    pushGeo(plinthGeos, new THREE.BoxGeometry(plinthW, 0.38, plinthD), 0, 0.19, 0, mat4);
+    pushGeo(trimGeos, new THREE.BoxGeometry(plinthW + 0.4, 0.22, plinthD + 0.4), 0, 0.11, 0, mat4, pal.trim);
 
-    if (b.variant === 'stepped-tower' && !isGlassOffice) {
-      const lowH = b.h * 0.68;
-      pushGeo(wallGeos, new RoundedBoxGeometry(b.w, lowH, b.d, 2, 0.85), 0, lowH * 0.5, 0, mat4, wallHex);
-      pushFacadePanels(b.w, lowH - baseH, b.d, 0, baseH + (lowH - baseH) * 0.5, 0, mat4, uOff, vOff);
-      pushGeo(trimGeos, new RoundedBoxGeometry(b.w + 0.9, 0.75, b.d + 0.9, 2, 0.28), 0, lowH + 0.2, 0, mat4);
+    // 1b. 错层 2 层商业裙楼底座
+    const podiumH = Math.min(6.8, Math.max(5.2, b.h * 0.13));
+    const podW = b.w + 3.8;
+    const podD = b.d + 3.4;
+    const podPal: ArchPalette = { ...pal, wall: pal.accent, accent: pal.wall };
+    pushSculptedTowerBlock(podW, podiumH, podD, 0, 0.38, 0, mat4, podPal, true, false, false);
+    pushGeo(trimGeos, new THREE.BoxGeometry(podW + 1.4, 0.45, podD + 1.4), 0, podiumH + 0.55, 0, mat4, pal.trim);
 
-      const topH = b.h - lowH;
-      pushGeo(wallGeos, new RoundedBoxGeometry(b.w * 0.74, topH, b.d * 0.8, 2, 0.75), -b.w * 0.08, lowH + topH * 0.5, 0, mat4, wallHex);
-      pushFacadePanels(b.w * 0.74, topH - 1.0, b.d * 0.8, -b.w * 0.08, lowH + topH * 0.5, 0, mat4, uOff + 2, vOff);
-      pushGeo(trimGeos, new RoundedBoxGeometry(b.w * 0.78 + 0.7, 0.75, b.d * 0.84 + 0.7, 2, 0.28), -b.w * 0.08, b.h + 0.2, 0, mat4);
+    const mainH = b.h - podiumH;
 
-      const hipRoof = new THREE.ConeGeometry(Math.max(b.w, b.d) * 0.56, 4.2, 4);
-      hipRoof.rotateY(Math.PI * 0.25);
-      hipRoof.scale(b.w * 0.78 / (Math.max(b.w, b.d) * 0.8), 1, b.d * 0.84 / (Math.max(b.w, b.d) * 0.8));
-      pushGeo(roofGeos, hipRoof, -b.w * 0.08, b.h + 2.4, 0, mat4, roofHex);
-    } else if (b.variant === 'l-wing' && !isGlassOffice) {
-      pushGeo(wallGeos, new RoundedBoxGeometry(b.w, b.h, b.d * 0.64, 2, 0.85), 0, b.h * 0.5, -b.d * 0.14, mat4, wallHex);
-      pushFacadePanels(b.w, b.h - baseH, b.d * 0.64, 0, baseH + (b.h - baseH) * 0.5, -b.d * 0.14, mat4, uOff, vOff);
-      pushGeo(wallGeos, new RoundedBoxGeometry(b.w * 0.5, b.h * 0.82, b.d * 0.54, 2, 0.75), b.w * 0.22, b.h * 0.41, b.d * 0.22, mat4, wallHex);
-      pushFacadePanels(b.w * 0.5, b.h * 0.82 - baseH, b.d * 0.54, b.w * 0.22, baseH + (b.h * 0.82 - baseH) * 0.5, b.d * 0.22, mat4, uOff + 4, vOff);
-      pushGeo(trimGeos, new RoundedBoxGeometry(b.w + 0.9, 0.78, b.d * 0.64 + 0.9, 2, 0.28), 0, b.h + 0.2, -b.d * 0.14, mat4);
-      const hipRoof = new THREE.ConeGeometry(b.w * 0.66, 4.4, 4);
-      hipRoof.rotateY(Math.PI * 0.25);
-      hipRoof.scale(1, 1, (b.d * 0.68) / b.w);
-      pushGeo(roofGeos, hipRoof, 0, b.h + 2.5, -b.d * 0.14, mat4, roofHex);
+    if (b.variant === 'twin-crown') {
+      const wingMainW = b.w;
+      const wingMainD = b.d * 0.58;
+      pushSculptedTowerBlock(wingMainW, mainH, wingMainD, 0, podiumH + 0.38, -b.d * 0.18, mat4, pal, isOffice, true, true);
+      const wingCrossW = b.w * 0.48;
+      const wingCrossD = b.d * 0.56;
+      const secPal: ArchPalette = { ...pal, wall: pal.accent, accent: pal.wall };
+      pushSculptedTowerBlock(wingCrossW, mainH * 0.82, wingCrossD, 0, podiumH + 0.38, b.d * 0.28, mat4, secPal, isOffice, true, true);
+    } else if (b.variant === 'l-wing') {
+      pushSculptedTowerBlock(b.w * 0.72, mainH, b.d * 0.62, -b.w * 0.12, podiumH + 0.38, -b.d * 0.16, mat4, pal, isOffice, true, true);
+      const secPal: ArchPalette = { ...pal, wall: pal.accent, accent: pal.wall };
+      pushSculptedTowerBlock(b.w * 0.52, mainH * 0.74, b.d * 0.58, b.w * 0.24, podiumH + 0.38, b.d * 0.18, mat4, secPal, isOffice, true, true);
+    } else if (b.variant === 'stepped-tower') {
+      const lowH = mainH * 0.66;
+      const topH = mainH - lowH;
+      pushSculptedTowerBlock(b.w, lowH, b.d, 0, podiumH + 0.38, 0, mat4, pal, isOffice, true, false);
+      pushSculptedTowerBlock(b.w * 0.72, topH, b.d * 0.86, -b.w * 0.1, podiumH + 0.38 + lowH, 0, mat4, pal, isOffice, true, true);
     } else {
-      pushGeo(wallGeos, new RoundedBoxGeometry(b.w, b.h, b.d, 2, 0.9), 0, b.h * 0.5, 0, mat4, wallHex);
-      pushFacadePanels(
-        isGlassOffice ? b.w + 0.4 : b.w,
-        b.h - (isGlassOffice ? 4.2 : baseH),
-        isGlassOffice ? b.d + 0.4 : b.d,
-        0,
-        (isGlassOffice ? 4.2 : baseH) + (b.h - (isGlassOffice ? 4.2 : baseH)) * 0.5,
-        0,
-        mat4,
-        uOff,
-        vOff
-      );
-      // 竖向白色装饰线条
-      if (idx % 2 === 0 && !isGlassOffice) {
-        for (const sx of [-b.w * 0.28, b.w * 0.28]) {
-          pushGeo(trimGeos, new RoundedBoxGeometry(0.95, b.h, b.d + 0.55, 1, 0.22), sx, b.h * 0.5, 0, mat4);
-        }
-      }
-      pushGeo(trimGeos, new RoundedBoxGeometry(b.w + 1.0, 0.85, b.d + 1.0, 2, 0.3), 0, b.h + 0.2, 0, mat4);
-
-      if (b.variant === 'twin-crown') {
-        pushGeo(roofGeos, new RoundedBoxGeometry(b.w * 0.34, 3.6, b.d * 0.68, 2, 0.5), -b.w * 0.24, b.h + 2.0, 0, mat4, roofHex);
-        pushGeo(roofGeos, new RoundedBoxGeometry(b.w * 0.34, 2.5, b.d * 0.68, 2, 0.5), b.w * 0.24, b.h + 1.5, 0, mat4, roofHex);
-      } else {
-        const hipRoof = new THREE.ConeGeometry(Math.max(b.w, b.d) * 0.72, 4.6, 4);
-        hipRoof.rotateY(Math.PI * 0.25);
-        hipRoof.scale(b.w / Math.max(b.w, b.d), 1, b.d / Math.max(b.w, b.d));
-        pushGeo(roofGeos, hipRoof, 0, b.h + 2.6, 0, mat4, roofHex);
-      }
+      pushSculptedTowerBlock(b.w, mainH, b.d, 0, podiumH + 0.38, 0, mat4, pal, isOffice, true, true);
     }
   });
 
-  // --- 2. 西段北岸临湖低层退台（6 组）+ 半岛圆柱塔 + 北岸半岛 5 组退台 ---
+  // --- 2. 北岸滨水现代退台商业群 ---
   const shopGlowMat = toonMat({
     color: '#ffe0a2',
     emissive: '#ffb84d',
     emissiveIntensity: 0,
-    rim: 0.5,
+    rim: 0.45,
     roofMask: false,
     snow: false,
   });
 
-  WEST_WATERFRONT_SPECS.forEach((wb, idx) => {
-    const sz = northShoreZ(wb.x) - 16;
-    const gy = getGroundHeight(wb.x, sz);
-    posV.set(wb.x, gy, sz);
-    quat.setFromEuler(new THREE.Euler(0, wb.yaw, 0));
+  const waterfrontPalettes: ArchPalette[] = [
+    ARCH_PALETTES['chinese-slate'],
+    ARCH_PALETTES['pearl-azure'],
+    ARCH_PALETTES['slate-modern'],
+    ARCH_PALETTES['ivory-mint'],
+  ];
+
+  const buildWaterfrontComplex = (x: number, z: number, yaw: number, w: number, d: number, tiers: number, wfIdx: number) => {
+    const gy = getGroundHeight(x, z);
+    posV.set(x, gy, z);
+    quat.setFromEuler(new THREE.Euler(0, yaw, 0));
     mat4.compose(posV, quat, scaleOne);
 
-    for (let t = 0; t < wb.tiers; t++) {
-      const tw = wb.w - t * 5.0;
-      const td = wb.d - t * 2.6;
-      const th = 3.8;
+    const pal = waterfrontPalettes[wfIdx % waterfrontPalettes.length];
+    pushGeo(plinthGeos, new THREE.BoxGeometry(w + 6.4, 0.38, d + 6.2), 0, 0.19, 0, mat4);
+    for (let t = 0; t < tiers; t++) {
+      const tw = w - t * 4.2;
+      const td = d - t * 2.2;
+      const th = 3.9;
       const tz = -t * 1.1;
-      pushGeo(wallGeos, new RoundedBoxGeometry(tw, th, td, 2, 0.6), 0, t * th + th * 0.5, tz, mat4, '#f1ebdc');
-      pushFacadePanels(tw, th - 0.5, td, 0, t * th + th * 0.5, tz, mat4, idx * 2 + t, t);
-      pushGeo(trimGeos, new RoundedBoxGeometry(tw + 1.5, 0.76, td + 1.5, 2, 0.28), 0, (t + 1) * th, tz, mat4);
-      if (t === wb.tiers - 1) {
-        pushGeo(roofGeos, new RoundedBoxGeometry(tw * 0.7, 0.9, td * 0.7, 2, 0.3), 0, (t + 1) * th + 0.5, tz, mat4, '#4fa7a0');
-      }
+      const ty = 0.38 + t * th;
+      pushSculptedTowerBlock(tw, th, td, 0, ty, tz, mat4, pal, true, false, t === tiers - 1);
+      pushGeo(trimGeos, new THREE.BoxGeometry(tw + 1.8, 0.38, td + 1.8), 0, ty + th, tz, mat4, pal.trim);
     }
-    const ribbon = new THREE.Mesh(new RoundedBoxGeometry(wb.w - 1.2, 0.45, 0.45, 1, 0.12), shopGlowMat);
-    ribbon.position.set(wb.x, gy + 3.35, sz + wb.d * 0.5 + 0.16);
-    ribbon.rotation.y = wb.yaw;
-    group.add(ribbon);
+    const strip = new THREE.Mesh(new RoundedBoxGeometry(w - 0.8, 0.36, 0.38, 1, 0.1), shopGlowMat);
+    strip.position.set(x, gy + 3.9, z + d * 0.5 + 0.3);
+    strip.rotation.y = yaw;
+    group.add(strip);
+  };
+
+  WEST_WATERFRONT_SPECS.forEach((wb, idx) => {
+    const sz = getBridgeZBounds(wb.x).nShore - 16;
+    buildWaterfrontComplex(wb.x, sz, wb.yaw, wb.w, wb.d, wb.tiers, idx);
   });
 
   PENINSULA_WATERFRONT_SPECS.forEach((pw, idx) => {
-    const wx = NORTH_PENINSULA_ORIGIN.x + pw.lx;
-    const wz = NORTH_PENINSULA_ORIGIN.z + pw.lz;
-    const gy = getGroundHeight(wx, wz);
-    posV.set(wx, gy, wz);
-    quat.setFromEuler(new THREE.Euler(0, pw.yaw, 0));
-    mat4.compose(posV, quat, scaleOne);
-
-    for (let t = 0; t < pw.tiers; t++) {
-      const tw = pw.w - t * 4.4;
-      const td = pw.d - t * 2.4;
-      const th = 3.9;
-      const tz = -t * 1.0;
-      pushGeo(wallGeos, new RoundedBoxGeometry(tw, th, td, 2, 0.65), 0, t * th + th * 0.5, tz, mat4, '#f1ebdc');
-      pushFacadePanels(tw, th - 0.5, td, 0, t * th + th * 0.5, tz, mat4, idx * 3 + t, t);
-      pushGeo(trimGeos, new RoundedBoxGeometry(tw + 1.5, 0.76, td + 1.5, 2, 0.28), 0, (t + 1) * th, tz, mat4);
-      if (t === pw.tiers - 1) {
-        pushGeo(roofGeos, new RoundedBoxGeometry(tw * 0.65, 0.9, td * 0.65, 2, 0.3), 0, (t + 1) * th + 0.5, tz, mat4, '#d0603e');
-      }
-    }
-    const strip = new THREE.Mesh(new RoundedBoxGeometry(pw.w * 0.9, 0.42, 0.45, 1, 0.12), shopGlowMat);
-    strip.position.set(wx, gy + 3.4, wz + pw.d * 0.52);
-    strip.rotation.y = pw.yaw;
-    group.add(strip);
+    buildWaterfrontComplex(NORTH_PENINSULA_ORIGIN.x + pw.lx, NORTH_PENINSULA_ORIGIN.z + pw.lz, pw.yaw, pw.w, pw.d, pw.tiers, idx + 1);
   });
 
-  // 半岛圆弧塔楼 (52, -72)
+  // 半岛圆弧玻璃塔楼 (52, -72)
   posV.set(52, getGroundHeight(52, -72), -72);
   quat.identity();
   mat4.compose(posV, quat, scaleOne);
-  const roundGlassGeo = prepGeo(new THREE.CylinderGeometry(12.5, 13.0, 56, 32));
+  pushGeo(plinthGeos, new THREE.CylinderGeometry(16.5, 17.0, 0.38, 32), 0, 0.19, 0, mat4);
+  const roundGlassGeo = prepGeo(new THREE.CylinderGeometry(12.6, 13.0, 56, 32));
   const rgUv = roundGlassGeo.attributes.uv as THREE.BufferAttribute;
-  for (let i = 0; i < rgUv.count; i++) rgUv.setXY(i, rgUv.getX(i) * 1.2, rgUv.getY(i) * 0.95);
-  pushGeo(winGeos, roundGlassGeo, 0, 28, 0, mat4);
+  for (let i = 0; i < rgUv.count; i++) rgUv.setXY(i, rgUv.getX(i) * 2.4, rgUv.getY(i) * 1.6);
+  pushGeo(glassGeos, roundGlassGeo, 0, 28.3, 0, mat4, '#6eb0e4');
   for (let f = 1; f <= 16; f++) {
-    pushGeo(trimGeos, new THREE.CylinderGeometry(13.3, 13.3, 0.72, 32), 0, f * 3.35, 0, mat4);
+    pushGeo(trimGeos, new THREE.CylinderGeometry(13.45, 13.45, 0.42, 32), 0, f * 3.45, 0, mat4, '#eaf1f8');
   }
-  pushGeo(roofGeos, new THREE.CylinderGeometry(12.8, 13.2, 1.5, 32), 0, 56.5, 0, mat4, '#5b7fb0');
+  pushGeo(wallGeos, new THREE.CylinderGeometry(13.2, 13.2, 1.4, 32), 0, 56.6, 0, mat4, '#f7f9fc');
 
-  // 合并全部城市建筑 Mesh（仅 4 次 Draw Call）
+  // 合并全部城市建筑（5 次 Draw Call，全数 Layer 1 暖光冷影、零生硬黑边）
+  if (plinthGeos.length > 0) {
+    const m = new THREE.Mesh(mergeGeometries(plinthGeos, false)!, plinthMat);
+    m.receiveShadow = true;
+    group.add(m);
+  }
   if (wallGeos.length > 0) {
     const m = new THREE.Mesh(mergeGeometries(wallGeos, false)!, wallMat);
     m.castShadow = true;
     m.receiveShadow = true;
     group.add(m);
   }
-  if (winGeos.length > 0) {
-    const m = new THREE.Mesh(mergeGeometries(winGeos, false)!, winMat);
+  if (glassGeos.length > 0) {
+    const m = new THREE.Mesh(mergeGeometries(glassGeos, false)!, glassMat);
     m.castShadow = true;
     m.receiveShadow = true;
     group.add(m);
   }
-  if (roofGeos.length > 0) {
-    const m = new THREE.Mesh(mergeGeometries(roofGeos, false)!, roofMat);
+  if (accentGeos.length > 0) {
+    const m = new THREE.Mesh(mergeGeometries(accentGeos, false)!, accentMat);
     m.castShadow = true;
     m.receiveShadow = true;
     group.add(m);
@@ -385,15 +645,45 @@ export function createZeldaArchitecture(): ArchitectureHandle {
     group.add(m);
   }
 
-  // --- 3. 濮阳市政服务中心容器 (-42, 1.3, -196)：Blender GLB + 永不卸载的前端红字招牌 ---
+  // --- 2b. 异步加载 CC0 风格化商业与住宅建筑 ---
+  for (const cp of CC0_CITY_PLACEMENTS) {
+    const gy = getGroundHeight(cp.x, cp.z);
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(cp.plinthW, 0.38, cp.plinthD), plinthMat);
+    pad.position.set(cp.x, gy + 0.19, cp.z);
+    pad.rotation.y = cp.rotY;
+    pad.receiveShadow = true;
+    pad.layers.set(1);
+    group.add(pad);
+
+    void loadCC0GlbTemplate(cp.asset, { warmTint: cp.tint }).then((tpl) => {
+      if (!tpl) return;
+      const inst = tpl.clone();
+      inst.position.set(cp.x, gy + 0.38, cp.z);
+      inst.rotation.y = cp.rotY;
+      inst.scale.setScalar(cp.scale);
+      group.add(inst);
+    });
+  }
+
+  // --- 3. 放大并精修北侧后排「濮阳市政服务中心」容器 (-42, 1.3, -196) ---
   const adminContainer = new THREE.Group();
   adminContainer.position.copy(ADMIN_CENTER_ORIGIN);
+  adminContainer.scale.setScalar(1.28);
   group.add(adminContainer);
 
   const adminFallback = new THREE.Group();
   adminContainer.add(adminFallback);
-  const fbWhite = toonMat({ color: '#f1ebdc', rim: 0.85, roofMask: false });
-  const fbGlass = winMat;
+  const fbWhite = toonMat({ color: '#f6f2e8', rim: 0.72, roofMask: false });
+  const fbGlass = toonMat({
+    color: '#88bde4',
+    map: archGlass.map,
+    emissive: '#ffd286',
+    emissiveMap: archGlass.emissiveMap,
+    emissiveIntensity: 0,
+    rim: 0.5,
+    roofMask: true,
+    snow: false,
+  });
 
   const fbRotunda = new THREE.Mesh(new THREE.CylinderGeometry(15.6, 15.8, 13.2, 36), fbGlass);
   fbRotunda.position.set(-26, 6.6, 12);
@@ -420,7 +710,6 @@ export function createZeldaArchitecture(): ArchitectureHandle {
     },
   });
 
-  // 红字招牌「濮阳市政服务中心」永远由前端挂载在圆盘裙楼南缘
   const signTex = createChineseSignTexture({
     text: '濮阳市政服务中心',
     width: 1280,
@@ -449,10 +738,14 @@ export function createZeldaArchitecture(): ArchitectureHandle {
   signMesh.position.set(-26, 14.3, 12);
   adminContainer.add(signMesh);
 
-  // --- 4. 4 座白色石拱桥（5 孔镂空 ExtrudeGeometry + 路面双黄线 + 栏杆立柱 + 夜间暖金灯带）---
-  const bridgeStoneMat = toonMat({ color: '#f1ebdc', rim: 0.85, roofMask: false });
-  const bridgeRoadTex = createStylizedRoadTexture(1, 14);
+  // --- 4. 4 座零断层连续白色石拱桥（22m 缓坡引桥两端完全齐平地面道路 + 连续曲带双黄线路面）---
+  const bridgeStoneMat = toonMat({ color: '#f3ede0', rim: 0.72, roofMask: false });
+  const bridgeRoadTex = createStylizedRoadTexture(1, 1);
   const bridgeRoadMat = toonMat({ color: '#ffffff', map: bridgeRoadTex, rim: 0.08, roofMask: false });
+  bridgeRoadMat.polygonOffset = true;
+  bridgeRoadMat.polygonOffsetFactor = -2;
+  bridgeRoadMat.polygonOffsetUnits = -2;
+
   const bridgeGlowMat = toonMat({
     color: '#ffe09c',
     emissive: '#ffbe55',
@@ -464,36 +757,33 @@ export function createZeldaArchitecture(): ArchitectureHandle {
 
   const postPositions: Array<{ x: number; y: number; z: number }> = [];
   for (const bx of BRIDGE_XS) {
-    const nz = northShoreZ(bx) - 3;
-    const sz = southShoreZ(bx) + 3;
-    const spanLen = sz - nz;
-    const centerZ = (nz + sz) * 0.5;
+    const { zMin, zMax, nShore, sShore } = getBridgeZBounds(bx);
+    const waterSpan = sShore - nShore;
+    const waterCenterZ = (nShore + sShore) * 0.5;
 
-    const getArchDeck = (z: number) => getBridgeDeckY(bx, z) - 0.52;
-
-    // 用 Shape 在 Z-Y 平面勾勒桥侧并挖 5 个拱洞（桥墩稳固扎入湖底 y=-2.2）
+    // 用 Shape 在 Z-Y 平面勾勒含 22m 引桥的桥体侧剖面，仅在水域段挖 5 个拱洞，关闭 bevel 杜绝桥头台阶！
     const shape = new THREE.Shape();
-    const steps = 36;
-    shape.moveTo(nz, -2.2);
+    const steps = 44;
+    shape.moveTo(zMin, -2.2);
     for (let i = 0; i <= steps; i++) {
-      const z = THREE.MathUtils.lerp(nz, sz, i / steps);
-      shape.lineTo(z, getArchDeck(z));
+      const z = THREE.MathUtils.lerp(zMin, zMax, i / steps);
+      shape.lineTo(z, getBridgeDeckY(bx, z) - 0.14);
     }
-    shape.lineTo(sz, -2.2);
+    shape.lineTo(zMax, -2.2);
 
     const holeSpecs = [
-      { u0: -0.46, u1: -0.35, h: 2.6 },
-      { u0: -0.31, u1: -0.175, h: 3.6 },
-      { u0: -0.135, u1: 0.135, h: 4.9 },
-      { u0: 0.175, u1: 0.31, h: 3.6 },
-      { u0: 0.35, u1: 0.46, h: 2.6 },
+      { u0: -0.45, u1: -0.35, h: 2.2 },
+      { u0: -0.30, u1: -0.175, h: 3.3 },
+      { u0: -0.13, u1: 0.13, h: 4.7 },
+      { u0: 0.175, u1: 0.30, h: 3.3 },
+      { u0: 0.35, u1: 0.45, h: 2.2 },
     ];
     for (let hi = holeSpecs.length - 1; hi >= 0; hi--) {
       const hs = holeSpecs[hi];
-      const z0 = centerZ + hs.u0 * spanLen;
-      const z1 = centerZ + hs.u1 * spanLen;
+      const z0 = waterCenterZ + hs.u0 * waterSpan;
+      const z1 = waterCenterZ + hs.u1 * waterSpan;
       shape.lineTo(z1, -2.2);
-      const archSegs = 12;
+      const archSegs = 14;
       for (let ai = 0; ai <= archSegs; ai++) {
         const t = ai / archSegs;
         const z = THREE.MathUtils.lerp(z1, z0, t);
@@ -504,28 +794,9 @@ export function createZeldaArchitecture(): ArchitectureHandle {
     }
     shape.closePath();
 
-    const extrudeGeo = new THREE.ExtrudeGeometry(shape, {
-      depth: 11.4,
-      bevelEnabled: true,
-      bevelThickness: 0.24,
-      bevelSize: 0.22,
-      bevelSegments: 2,
-    });
-    // Shape X=Z, Y=Y, Extrude Z=depth -> 旋转到世界：X 方向为桥宽
-    extrudeGeo.rotateY(Math.PI * 0.5);
-    extrudeGeo.translate(bx - 5.7, 0, 0);
-    // 确认 extrudeGeo 旋转方向：rotateY(+PI/2) 把 (x, y, z) 变成 (z, y, -x)，所以 X=z_ext∈[0,11.4]，Z=-x_shape!
-    // 为避免镜像错误，直接用矩阵精确交换：worldX = bx - 5.7 + extrudeZ, worldY = shapeY, worldZ = shapeX
-    const extPos = extrudeGeo.attributes.position as THREE.BufferAttribute;
-    // 先重算：重新构造未旋转的几何更干净！
-    extrudeGeo.dispose();
-
     const cleanGeo = new THREE.ExtrudeGeometry(shape, {
       depth: 11.4,
-      bevelEnabled: true,
-      bevelThickness: 0.24,
-      bevelSize: 0.22,
-      bevelSegments: 2,
+      bevelEnabled: false,
     });
     const cPos = cleanGeo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < cPos.count; i++) {
@@ -540,38 +811,41 @@ export function createZeldaArchitecture(): ArchitectureHandle {
     bridgeMesh.receiveShadow = true;
     group.add(bridgeMesh);
 
-    // 桥面弧形路面条带与两侧暖金灯带
-    const segs = 22;
-    const segLen = spanLen / segs;
-    for (let i = 0; i < segs; i++) {
-      const u = (i + 0.5) / segs - 0.5;
-      const zc = centerZ + u * spanLen;
-      const dy = getBridgeDeckY(bx, zc);
-      const slope = -8.0 * u * (2.35 / spanLen);
+    // 整条连续光滑拱桥路面（宽 10.6m 与南北公路严丝合缝，双黄线贯通）
+    const roadRibbon = new THREE.Mesh(
+      createContinuousBridgeRoadGeometry(bx, 10.6, zMin, zMax, 42),
+      bridgeRoadMat
+    );
+    roadRibbon.receiveShadow = true;
+    group.add(roadRibbon);
 
-      const rSeg = new THREE.Mesh(new THREE.PlaneGeometry(8.8, segLen + 0.2), bridgeRoadMat);
-      rSeg.rotation.x = -Math.PI / 2 - slope;
-      rSeg.position.set(bx, dy + 0.04, zc);
-      rSeg.receiveShadow = true;
-      group.add(rSeg);
-
-      for (const sideX of [-5.85, 5.85]) {
-        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, segLen + 0.22), bridgeGlowMat);
-        strip.position.set(bx + sideX, dy - 0.55, zc);
+    // 桥侧外沿暖金灯带 & 栏杆立柱（仅在左右外侧 ±5.45m，桥头绝无阻挡）
+    const glowSegs = 28;
+    const totalLen = zMax - zMin;
+    const segLen = totalLen / glowSegs;
+    for (let i = 0; i < glowSegs; i++) {
+      const zc = zMin + (i + 0.5) * segLen;
+      const dy0 = getBridgeDeckY(bx, zc - segLen * 0.5);
+      const dy1 = getBridgeDeckY(bx, zc + segLen * 0.5);
+      const dy = (dy0 + dy1) * 0.5;
+      const slope = Math.atan2(dy1 - dy0, segLen);
+      for (const sideX of [-5.78, 5.78]) {
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, segLen + 0.18), bridgeGlowMat);
+        strip.position.set(bx + sideX, dy - 0.38, zc);
         strip.rotation.x = -slope;
         group.add(strip);
       }
     }
 
-    for (let z = nz + 3; z <= sz - 3; z += 4.5) {
+    for (let z = zMin + 4; z <= zMax - 4; z += 5.0) {
       const dy = getBridgeDeckY(bx, z);
-      postPositions.push({ x: bx - 5.2, y: dy + 0.42, z });
-      postPositions.push({ x: bx + 5.2, y: dy + 0.42, z });
+      postPositions.push({ x: bx - 5.45, y: dy + 0.42, z });
+      postPositions.push({ x: bx + 5.45, y: dy + 0.42, z });
     }
   }
 
   // 桥面粗短圆角栏杆立柱 InstancedMesh
-  const postGeo = new RoundedBoxGeometry(0.36, 0.92, 0.36, 1, 0.08);
+  const postGeo = new RoundedBoxGeometry(0.34, 0.88, 0.34, 1, 0.08);
   const postInst = new THREE.InstancedMesh(postGeo, bridgeStoneMat, Math.max(1, postPositions.length));
   const pDummy = new THREE.Object3D();
   postPositions.forEach((p, idx) => {
@@ -583,10 +857,10 @@ export function createZeldaArchitecture(): ArchitectureHandle {
   group.add(postInst);
 
   // --- 5. 红顶双重檐亭 (71, 61.5) ---
-  const redWoodMat = toonMat({ color: '#b8452f', rim: 0.9, roofMask: false });
-  const redTileMat = toonMat({ color: '#d04632', rim: 0.95, roofMask: false });
-  const goldMat = toonMat({ color: '#efc048', rim: 1.0, roofMask: false });
-  const stoneBaseMat = toonMat({ color: '#e6dece', rim: 0.7, roofMask: false });
+  const redWoodMat = toonMat({ color: '#b8452f', rim: 0.75, roofMask: false });
+  const redTileMat = toonMat({ color: '#d04632', rim: 0.8, roofMask: false });
+  const goldMat = toonMat({ color: '#efc048', rim: 0.9, roofMask: false });
+  const stoneBaseMat = toonMat({ color: '#ebe3d3', rim: 0.55, roofMask: false });
 
   const pavGroup = new THREE.Group();
   pavGroup.position.set(PAVILION_POS.x, getGroundHeight(PAVILION_POS.x, PAVILION_POS.z), PAVILION_POS.z);
@@ -602,7 +876,7 @@ export function createZeldaArchitecture(): ArchitectureHandle {
     col.castShadow = true;
     pavGroup.add(col);
   }
-  const pavBody = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.1, 1.75, 6), trimMat);
+  const pavBody = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.1, 1.75, 6), stoneBaseMat);
   pavBody.position.y = 1.32;
   pavBody.castShadow = true;
   pavGroup.add(pavBody);
@@ -613,7 +887,6 @@ export function createZeldaArchitecture(): ArchitectureHandle {
     const cone = new THREE.Mesh(new THREE.ConeGeometry(radius, height, 6), redTileMat);
     cone.castShadow = true;
     rg.add(cone);
-    // 6 个上翘檐角三角饰片
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
       const tip = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.72, 4), redTileMat);
@@ -633,7 +906,7 @@ export function createZeldaArchitecture(): ArchitectureHandle {
   group.add(pavGroup);
 
   // --- 6. 游船码头 (78, 0.72, 49.5) + 4 艘停靠黄顶游船 ---
-  const dockWoodMat = toonMat({ color: '#b0875a', rim: 0.65, roofMask: false });
+  const dockWoodMat = toonMat({ color: '#b0875a', rim: 0.6, roofMask: false });
   const dockLampMat = toonMat({
     color: '#fff2cf',
     emissive: '#ffbe5c',
@@ -658,7 +931,6 @@ export function createZeldaArchitecture(): ArchitectureHandle {
   pierMain.receiveShadow = true;
   dockGroup.add(approach, pierMain);
 
-  // 红色迎宾牌坊
   for (const ax of [-2.05, 2.05]) {
     const pil = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.21, 3.6, 8), redWoodMat);
     pil.position.set(ax, 1.85, 8.8);
@@ -696,7 +968,7 @@ export function createZeldaArchitecture(): ArchitectureHandle {
   }
   group.add(dockGroup);
 
-  // --- 6b. 生态湖心岛登岛码头 (x∈[240,255], z=-36) + 烟花观景石台 (274, -44) ---
+  // --- 6b. 生态湖心岛登岛码头 + 烟花观景石台 ---
   const islandDock = new THREE.Group();
   islandDock.position.set(247.5, 0.72, -36);
   const islandDeck = new THREE.Mesh(new RoundedBoxGeometry(15.0, 0.44, 4.6, 1, 0.12), dockWoodMat);
@@ -717,7 +989,6 @@ export function createZeldaArchitecture(): ArchitectureHandle {
   }
   group.add(islandDock);
 
-  // 湖心岛圆形石板烟花观景台 + 4 盏石灯笼 + 红色卡通烟花发射箱
   const islandPlaza = new THREE.Group();
   const islandPlazaY = getGroundHeight(274, -44);
   islandPlaza.position.set(274, islandPlazaY, -44);
@@ -744,7 +1015,6 @@ export function createZeldaArchitecture(): ArchitectureHandle {
     islandPlaza.add(post, lan, cap);
   }
 
-  // 烟花发射箱
   const launcherGroup = new THREE.Group();
   launcherGroup.position.set(0, 0.36, 0);
   const lBox = new THREE.Mesh(new RoundedBoxGeometry(1.5, 0.72, 1.5, 2, 0.1), redWoodMat);
@@ -761,23 +1031,22 @@ export function createZeldaArchitecture(): ArchitectureHandle {
   islandPlaza.add(launcherGroup);
   group.add(islandPlaza);
 
-  // --- 7. 路灯（Instanced 灯柱/灯球 + Layer 1 地面暖光池）+ 严格 ≤ 6 盏定点 PointLight ---
+  // --- 7. 路灯（桥面路灯放在外侧护栏柱上）---
   const lampSpecs: Array<{ x: number; y: number; z: number; h: number; pool: number }> = [];
   for (let x = -250; x <= 340; x += 26) {
     lampSpecs.push({ x, y: getGroundHeight(x, 95.5), z: 95.5, h: 7.4, pool: 30 });
     lampSpecs.push({ x, y: getGroundHeight(x, 110.0), z: 110.0, h: 7.8, pool: 36 });
     lampSpecs.push({ x, y: getGroundHeight(x, 124.5), z: 124.5, h: 7.4, pool: 30 });
-    const sz = southShoreZ(x) + 3.2;
-    lampSpecs.push({ x, y: getGroundHeight(x, sz), z: sz, h: 4.8, pool: 18 });
-    const nz = northShoreZ(x) - 3.6;
-    lampSpecs.push({ x, y: getGroundHeight(x, nz), z: nz, h: 5.0, pool: 22 });
+    const bounds = getBridgeZBounds(x);
+    lampSpecs.push({ x, y: getGroundHeight(x, bounds.sShore + 3.2), z: bounds.sShore + 3.2, h: 4.8, pool: 18 });
+    lampSpecs.push({ x, y: getGroundHeight(x, bounds.nShore - 3.6), z: bounds.nShore - 3.6, h: 5.0, pool: 22 });
     lampSpecs.push({ x, y: getGroundHeight(x, -143.0), z: -143.0, h: 7.2, pool: 28 });
   }
   for (const bx of BRIDGE_XS) {
     for (const bz of [-36, -12, 12, 36]) {
       const dy = getBridgeDeckY(bx, bz);
-      lampSpecs.push({ x: bx - 5.2, y: dy + 0.4, z: bz, h: 5.8, pool: 16 });
-      lampSpecs.push({ x: bx + 5.2, y: dy + 0.4, z: bz, h: 5.8, pool: 16 });
+      lampSpecs.push({ x: bx - 5.45, y: dy + 0.4, z: bz, h: 5.6, pool: 16 });
+      lampSpecs.push({ x: bx + 5.45, y: dy + 0.4, z: bz, h: 5.6, pool: 16 });
     }
   }
 
@@ -799,7 +1068,6 @@ export function createZeldaArchitecture(): ArchitectureHandle {
     polygonOffsetFactor: -2,
   });
   const poolInst = new THREE.InstancedMesh(poolGeo, poolMat, lampSpecs.length);
-  poolInst.layers.set(1);
   poolInst.visible = false;
 
   lampSpecs.forEach((ls, idx) => {
@@ -824,7 +1092,6 @@ export function createZeldaArchitecture(): ArchitectureHandle {
   poolInst.instanceMatrix.needsUpdate = true;
   group.add(poleInst, bulbInst, poolInst);
 
-  // 严格控制全场景 PointLight 数量（此处 6 盏 + boats.ts 2 盏 = 共 8 盏）
   const keyPointLights: THREE.PointLight[] = [];
   const lightConfigs: Array<[number, number, number, string, number, number]> = [
     [ADMIN_CENTER_ORIGIN.x - 26, LAND_Y + 18, ADMIN_CENTER_ORIGIN.z + 32, '#ffe0a8', 75, 55],
@@ -842,11 +1109,16 @@ export function createZeldaArchitecture(): ArchitectureHandle {
     keyPointLights.push(pl);
   }
 
+  // 全套建筑、桥梁、广场、亭台、路灯置入 Layer 1，彻底去除黑死边
+  group.traverse((obj) => {
+    obj.layers.set(1);
+  });
+
   return {
     group,
     setNightFactor(night: number) {
       const glow = THREE.MathUtils.smoothstep(night, 0.16, 0.92);
-      winMat.emissiveIntensity = glow * 1.15;
+      glassMat.emissiveIntensity = glow * 1.15;
       shopGlowMat.emissiveIntensity = glow * 1.4;
       signMat.emissiveIntensity = glow * 1.5;
       bridgeGlowMat.emissiveIntensity = glow * 2.0;

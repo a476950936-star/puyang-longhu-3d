@@ -3,17 +3,26 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import {
   DOCK_POS,
   WATER_LEVEL,
-  getAllUrbanBuildingSpecs,
+  getAllBuildingColliders,
+  getAllPiers,
   getShoreSignedDistance,
   isInsideIsland,
+  isOnBridgeRoad,
 } from './layout';
-import { getGroundHeight, getWalkableHeight, isOnWalkableStructure } from './terrain';
+import {
+  getBridgeSurfaceY,
+  getDockHeight,
+  getGroundHeight,
+  getWalkableHeight,
+} from './terrain';
 import { toonMat } from './toon';
+import { HeroCharacter, type HeroAnimState } from './heroModel';
+import { SharedBicycleSystem } from './bicycles';
 import type { FireworkStyle, FireworkSystem } from './fireworks';
 import type { BoatsAndDragonHandle } from './boats';
 import type { AmbientAudioController } from '../core/ambientAudio';
 
-export type PlayerActivity = 'run' | 'swim' | 'row' | 'ferry' | 'ride_dragon' | 'fish';
+export type PlayerActivity = 'run' | 'swim' | 'bike' | 'row' | 'ferry' | 'ride_dragon' | 'fish';
 export type FishPhase = 'idle' | 'waiting' | 'bite' | 'caught';
 
 export interface FishCatchItem {
@@ -23,7 +32,7 @@ export interface FishCatchItem {
 }
 
 export interface PlayerContextAction {
-  id: 'fish' | 'board_rowboat' | 'disembark' | 'ferry' | 'board_dragon' | 'pull_fish';
+  id: 'fish' | 'board_rowboat' | 'disembark' | 'ferry' | 'board_dragon' | 'pull_fish' | 'mount_bike' | 'dismount_bike';
   keyHint: string;
   label: string;
   highlight?: boolean;
@@ -36,6 +45,7 @@ export interface PlayerSnapshot {
   onIsland: boolean;
   nearDock: 'south' | 'island' | null;
   nearWater: boolean;
+  nearBike: boolean;
   fishPhase: FishPhase;
   lastCatch: FishCatchItem | null;
   totalFishCaught: number;
@@ -97,25 +107,36 @@ function saveFishCount(count: number, lastName: string): void {
 }
 
 /**
- * 河南濮阳龙湖《塞尔达》Q 版小人 + 跑步/游泳/划船/渡船/登游龙/钓鱼/放烟花完整状态机
+ * 河南濮阳龙湖现代航拍旅人 + 步行/游泳(修好桥洞不吸上桥面)/共享单车/划船/渡船/登游龙/钓鱼/烟花状态机
  */
 export class PlayerController {
   public readonly group = new THREE.Group();
-  public readonly heroGroup = new THREE.Group();
+  public readonly hero = new HeroCharacter();
+  public readonly heroGroup = this.hero.root;
+  public readonly bicycles = new SharedBicycleSystem();
   public readonly rowboatGroup = new THREE.Group();
   public readonly ferryGroup = new THREE.Group();
 
   private playMode = false;
+  private dronePiloting = false;
+  private droneLookPitch = -0.25;
   private activity: PlayerActivity = 'run';
   private fireworkStyle: FireworkStyle = 'dragon';
 
   // 小人运动学状态
-  public readonly position = new THREE.Vector3(78, 1.3, 66);
+  public readonly position = new THREE.Vector3(68, 1.3, 66);
   private velocityY = 0;
   private grounded = true;
+  private onBridge = false;
   private yaw = Math.PI; // 默认面朝北(-Z)湖面
   private walkPhase = 0;
   private celebrateTimer = 0;
+
+  // 共享单车骑行状态
+  private bikeSpeed = 0;
+  private bikeSteer = 0;
+  private bikeLean = 0;
+  private pedalAngle = 0;
 
   // 自动点击寻路目标
   private moveTarget: THREE.Vector3 | null = null;
@@ -144,17 +165,8 @@ export class PlayerController {
   private readonly keys = new Set<string>();
   private joyX = 0;
   private joyY = 0;
-  private swimWakeStrength = 0;
 
-  // Q 版小人关节与配件引用
-  private readonly bodyPivot = new THREE.Group();
-  private readonly headPivot = new THREE.Group();
-  private readonly armL = new THREE.Group();
-  private readonly armR = new THREE.Group();
-  private readonly legL = new THREE.Group();
-  private readonly legR = new THREE.Group();
-  private readonly scarfTail: THREE.Mesh;
-  private readonly rodGroup = new THREE.Group();
+  // 钓鱼配件
   private readonly bobberMesh: THREE.Group;
   private readonly fishingLine: THREE.Line;
   private readonly linePosArr = new Float32Array(6);
@@ -169,7 +181,8 @@ export class PlayerController {
   private readonly moveDir = new THREE.Vector3();
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpWake = new THREE.Vector4(0, 0, 0, 0);
-  private readonly buildingSpecs = getAllUrbanBuildingSpecs();
+  private readonly buildingColliders = getAllBuildingColliders();
+  private readonly bridgePiers = getAllPiers();
   private audioRef: AmbientAudioController | null = null;
 
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
@@ -180,109 +193,20 @@ export class PlayerController {
     private readonly fireworks: FireworkSystem,
     private readonly boats: BoatsAndDragonHandle
   ) {
-    this.heroGroup.visible = false;
+    this.heroGroup.visible = true;
+    this.position.set(68, getGroundHeight(68, 66), 66);
+    this.heroGroup.position.copy(this.position);
+    this.heroGroup.rotation.y = this.yaw;
     this.group.add(this.heroGroup);
+    this.group.add(this.bicycles.group);
 
-    // --- 1. 拼装 Q 版海拉鲁小人（snow: false，Layer 0 享柔和描边）---
-    const skinMat = toonMat({ color: '#ffdfc0', rim: 0.55, roofMask: false, snow: false });
-    const hairMat = toonMat({ color: '#d89b44', rim: 0.7, roofMask: false, snow: false });
-    const tunicMat = toonMat({ color: '#2b86d4', rim: 0.9, roofMask: false, snow: false });
-    const pantsMat = toonMat({ color: '#f0e7d4', rim: 0.5, roofMask: false, snow: false });
-    const bootMat = toonMat({ color: '#7a4b2c', rim: 0.5, roofMask: false, snow: false });
-    const scarfMat = toonMat({ color: '#e65442', rim: 0.85, roofMask: false, snow: false });
-    const hatMat = toonMat({ color: '#42a858', rim: 0.9, roofMask: false, snow: false });
-    const eyeMat = toonMat({ color: '#1b2434', rim: 0.1, roofMask: false, snow: false });
-    const blushMat = toonMat({ color: '#ff9696', rim: 0.1, roofMask: false, snow: false });
-
-    this.bodyPivot.position.y = 0.0;
-    this.heroGroup.add(this.bodyPivot);
-
-    // 躯干
-    const torso = new THREE.Mesh(new RoundedBoxGeometry(0.62, 0.72, 0.42, 2, 0.16), tunicMat);
-    torso.position.y = 1.02;
-    torso.castShadow = true;
-    this.bodyPivot.add(torso);
-
-    const belt = new THREE.Mesh(new RoundedBoxGeometry(0.66, 0.12, 0.45, 1, 0.04), bootMat);
-    belt.position.y = 0.76;
-    this.bodyPivot.add(belt);
-
-    // 红色飘带围巾
-    const scarfRing = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.08, 8, 18), scarfMat);
-    scarfRing.rotation.x = Math.PI * 0.5;
-    scarfRing.position.y = 1.38;
-    this.bodyPivot.add(scarfRing);
-
-    this.scarfTail = new THREE.Mesh(new RoundedBoxGeometry(0.18, 0.48, 0.08, 1, 0.03), scarfMat);
-    this.scarfTail.position.set(0.08, 1.24, -0.26);
-    this.scarfTail.rotation.x = 0.45;
-    this.bodyPivot.add(this.scarfTail);
-
-    // 头部与海拉鲁小绿帽
-    this.headPivot.position.y = 1.48;
-    this.bodyPivot.add(this.headPivot);
-
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.36, 16, 14), skinMat);
-    head.position.y = 0.28;
-    head.castShadow = true;
-    this.headPivot.add(head);
-
-    const hairBangs = new THREE.Mesh(new RoundedBoxGeometry(0.56, 0.22, 0.48, 2, 0.1), hairMat);
-    hairBangs.position.set(0, 0.44, 0.04);
-    this.headPivot.add(hairBangs);
-
-    const hatCone = new THREE.Mesh(new THREE.ConeGeometry(0.4, 0.65, 12), hatMat);
-    hatCone.position.set(0, 0.68, -0.14);
-    hatCone.rotation.x = -0.38;
-    hatCone.castShadow = true;
-    this.headPivot.add(hatCone);
-
-    for (const sx of [-0.12, 0.12]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), eyeMat);
-      eye.position.set(sx, 0.27, 0.33);
-      const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.052, 8, 8), blushMat);
-      cheek.scale.set(1.2, 0.65, 0.4);
-      cheek.position.set(sx * 1.65, 0.2, 0.3);
-      this.headPivot.add(eye, cheek);
-    }
-
-    // 手臂
-    const armGeo = new RoundedBoxGeometry(0.18, 0.56, 0.18, 2, 0.07);
-    armGeo.translate(0, -0.24, 0);
-    const armMeshL = new THREE.Mesh(armGeo, tunicMat);
-    const armMeshR = new THREE.Mesh(armGeo, tunicMat);
-    armMeshL.castShadow = true;
-    armMeshR.castShadow = true;
-    this.armL.position.set(-0.4, 1.32, 0);
-    this.armR.position.set(0.4, 1.32, 0);
-    this.armL.add(armMeshL);
-    this.armR.add(armMeshR);
-    this.bodyPivot.add(this.armL, this.armR);
-
-    // 腿脚
-    const legGeo = new RoundedBoxGeometry(0.22, 0.44, 0.22, 2, 0.07);
-    legGeo.translate(0, -0.22, 0);
-    const bootGeo = new RoundedBoxGeometry(0.24, 0.22, 0.32, 2, 0.07);
-    bootGeo.translate(0, -0.5, 0.05);
-    this.legL.position.set(-0.16, 0.64, 0);
-    this.legR.position.set(0.16, 0.64, 0);
-    this.legL.add(new THREE.Mesh(legGeo, pantsMat), new THREE.Mesh(bootGeo, bootMat));
-    this.legR.add(new THREE.Mesh(legGeo, pantsMat), new THREE.Mesh(bootGeo, bootMat));
-    this.bodyPivot.add(this.legL, this.legR);
-
-    // 手持竹钓竿 + 浮标 + 钓线
-    const rodPole = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.045, 2.5, 6), toonMat({ color: '#c49648', snow: false, roofMask: false }));
-    rodPole.rotation.x = Math.PI * 0.36;
-    rodPole.position.set(0, 0.32, 0.98);
-    this.rodGroup.add(rodPole);
-    this.rodGroup.position.set(0, -0.45, 0.08);
-    this.rodGroup.visible = false;
-    this.armR.add(this.rodGroup);
-
+    // 浮标与钓线
+    const scarfMat = toonMat({ color: '#eb5846', rim: 0.7, roofMask: false, snow: false });
+    const whiteMat = toonMat({ color: '#f4f2eb', rim: 0.5, roofMask: false, snow: false });
     this.bobberMesh = new THREE.Group();
     const bobTop = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), scarfMat);
     bobTop.position.y = 0.08;
-    const bobBot = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), pantsMat);
+    const bobBot = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), whiteMat);
     bobBot.position.y = -0.06;
     this.bobberMesh.add(bobTop, bobBot);
     this.bobberMesh.visible = false;
@@ -323,6 +247,7 @@ export class PlayerController {
     this.rowboatGroup.add(hull, bow, rimStrip, bench, bowLamp, this.oarL, this.oarR);
     this.rowboatGroup.position.copy(this.rowboatPos);
     this.rowboatGroup.rotation.y = this.rowboatYaw;
+    this.rowboatGroup.traverse((o) => o.layers.set(1));
     this.group.add(this.rowboatGroup);
 
     // --- 3. 南岸码头 <-> 湖心岛自动摆渡游船（Ferry）---
@@ -347,12 +272,13 @@ export class PlayerController {
     );
     fLantern.position.set(0, 1.92, 1.72);
     this.ferryGroup.add(fHull, fDeck, fCanopy, fLantern);
+    this.ferryGroup.traverse((o) => o.layers.set(1));
     this.syncFerryPose();
     this.group.add(this.ferryGroup);
 
-    // 键盘监听（仅在游玩模式生效）
+    // 键盘监听（游玩模式生效，无人机接管时让出 WASD）
     this.onKeyDownBound = (e: KeyboardEvent) => {
-      if (!this.playMode) return;
+      if (!this.playMode || this.dronePiloting) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const code = e.code;
       if (
@@ -367,6 +293,8 @@ export class PlayerController {
         this.handleSpaceKey();
       } else if (code === 'KeyF') {
         this.triggerPrimaryAction();
+      } else if (code === 'KeyB') {
+        this.ringBikeBell();
       } else if (code === 'KeyG') {
         this.triggerFerry();
       } else if (code === 'KeyE') {
@@ -409,24 +337,48 @@ export class PlayerController {
     return this.playMode;
   }
 
+  public isRidingBike(): boolean {
+    return this.activity === 'bike';
+  }
+
+  public setDronePiloting(active: boolean, droneWorldPos?: THREE.Vector3): void {
+    this.dronePiloting = active;
+    if (active) {
+      this.keys.clear();
+      this.joyX = 0;
+      this.joyY = 0;
+      this.moveTarget = null;
+      if (droneWorldPos) {
+        const dx = droneWorldPos.x - this.position.x;
+        const dz = droneWorldPos.z - this.position.z;
+        const horiz = Math.hypot(dx, dz);
+        if (horiz > 0.5) {
+          this.yaw = Math.atan2(dx, dz);
+        }
+        this.droneLookPitch = -Math.atan2(Math.max(0.5, droneWorldPos.y - (this.position.y + 1.6)), Math.max(1.5, horiz));
+      }
+    }
+  }
+
   public setPlayMode(enabled: boolean): void {
     if (this.playMode === enabled) return;
     this.playMode = enabled;
-    this.heroGroup.visible = enabled;
     this.keys.clear();
     this.joyX = 0;
     this.joyY = 0;
     this.moveTarget = null;
     if (!enabled) {
+      if (this.activity === 'bike') {
+        this.dismountBike();
+      }
       this.fishPhase = 'idle';
       this.bobberMesh.visible = false;
       this.fishingLine.visible = false;
-      this.rodGroup.visible = false;
-      this.swimWakeStrength = 0;
+      this.hero.rodGroup.visible = false;
       if (this.activity === 'fish') this.activity = 'run';
     } else {
       if (this.activity === 'run') {
-        const y = getWalkableHeight(this.position.x, this.position.z);
+        const y = getWalkableHeight(this.position.x, this.position.z, { allowBridge: this.onBridge, currentY: this.position.y });
         this.position.y = Math.max(y, WATER_LEVEL - 0.1);
         this.grounded = true;
       }
@@ -445,19 +397,21 @@ export class PlayerController {
   }
 
   public setMoveTarget(point: THREE.Vector3): void {
-    if (!this.playMode) return;
+    if (!this.playMode || this.dronePiloting) return;
     if (this.activity === 'fish') this.stopFishing();
-    if (this.activity === 'run' || this.activity === 'swim') {
+    if (this.activity === 'run' || this.activity === 'swim' || this.activity === 'bike') {
       this.moveTarget = point.clone();
     }
   }
 
   public teleportTo(place: 'dock' | 'island' | 'plaza'): void {
+    if (this.activity === 'bike') this.dismountBike();
     this.activity = 'run';
+    this.onBridge = false;
     this.fishPhase = 'idle';
     this.bobberMesh.visible = false;
     this.fishingLine.visible = false;
-    this.rodGroup.visible = false;
+    this.hero.rodGroup.visible = false;
     this.moveTarget = null;
     this.velocityY = 0;
     this.grounded = true;
@@ -469,10 +423,99 @@ export class PlayerController {
       this.position.copy(SOUTH_DOCK_DROP);
       this.yaw = Math.PI + 0.25;
     } else {
-      this.position.set(78, getGroundHeight(78, 66), 66);
+      this.position.set(68, getGroundHeight(68, 66), 66);
       this.yaw = Math.PI;
     }
     this.heroGroup.position.copy(this.position);
+    this.heroGroup.rotation.y = this.yaw;
+  }
+
+  /** 自动化测试或演示专用：直接置入岸边/水中测试位置（含游泳过桥洞验证） */
+  public setPositionForTest(x: number, z: number, mode: 'run' | 'swim' | 'bike' = 'run'): void {
+    if (this.activity === 'bike' && mode !== 'bike') this.dismountBike();
+    this.moveTarget = null;
+    this.velocityY = 0;
+    if (mode === 'swim') {
+      this.activity = 'swim';
+      this.onBridge = false;
+      this.grounded = false;
+      this.position.set(x, WATER_LEVEL - 0.58, z);
+    } else if (mode === 'bike') {
+      const nearest = this.bicycles.findNearestBike(new THREE.Vector3(x, getGroundHeight(x, z), z), 999);
+      if (nearest) {
+        this.bicycles.mountBike(nearest.index);
+      }
+      this.activity = 'bike';
+      this.onBridge = false;
+      this.grounded = true;
+      this.bikeSpeed = 0;
+      this.position.set(x, getWalkableHeight(x, z, { allowBridge: false }), z);
+    } else {
+      this.activity = 'run';
+      this.onBridge = false;
+      this.grounded = true;
+      this.position.set(x, getWalkableHeight(x, z, { allowBridge: true }), z);
+    }
+    this.heroGroup.position.copy(this.position);
+  }
+
+  /** 快捷点击「骑共享单车」：正在骑则下车；否则自动上最近单车（若在水中或太远则定位到南岸绿道单车旁） */
+  public toggleBikeFromToolbar(): boolean {
+    if (this.activity === 'bike') {
+      this.dismountBike();
+      return false;
+    }
+    if (this.activity === 'row' || this.activity === 'ferry' || this.activity === 'ride_dragon') {
+      this.disembarkBoat();
+    }
+    this.stopFishing();
+
+    const near = this.bicycles.findNearestBike(this.position, 22);
+    if (near && this.activity !== 'swim') {
+      this.mountBikeByIndex(near.index);
+      return true;
+    }
+
+    const fallback = this.bicycles.findNearestBike(new THREE.Vector3(65, 1.3, 65), 999);
+    if (fallback) {
+      this.mountBikeByIndex(fallback.index);
+      return true;
+    }
+    return false;
+  }
+
+  private mountBikeByIndex(index: number): void {
+    const bikePos = this.bicycles.mountBike(index);
+    if (!bikePos) return;
+    this.position.copy(bikePos);
+    this.activity = 'bike';
+    this.onBridge = false;
+    this.grounded = true;
+    this.velocityY = 0;
+    this.bikeSpeed = 0;
+    this.bikeSteer = 0;
+    this.bikeLean = 0;
+    this.moveTarget = null;
+    this.audioRef?.playBikeBell();
+  }
+
+  public dismountBike(): void {
+    if (this.activity !== 'bike') return;
+    this.bicycles.dismountActiveBike(this.position, this.yaw);
+    this.activity = 'run';
+    this.bikeSpeed = 0;
+    this.bikeSteer = 0;
+    this.bikeLean = 0;
+    // 下车站在单车左侧
+    this.position.x -= Math.cos(this.yaw) * 0.85;
+    this.position.z += Math.sin(this.yaw) * 0.85;
+    this.grounded = true;
+  }
+
+  public ringBikeBell(): void {
+    if (this.activity === 'bike') {
+      this.audioRef?.playBikeBell();
+    }
   }
 
   public recallRowboat(): void {
@@ -498,6 +541,10 @@ export class PlayerController {
       this.pullFishingRod();
       return;
     }
+    if (this.activity === 'bike') {
+      this.ringBikeBell();
+      return;
+    }
     if (this.activity === 'run' && this.grounded) {
       this.velocityY = 8.4;
       this.grounded = false;
@@ -507,20 +554,34 @@ export class PlayerController {
   }
 
   public triggerPrimaryAction(): void {
-    if (!this.playMode) return;
+    if (!this.playMode || this.dronePiloting) return;
     if (this.activity === 'fish') {
       this.pullFishingRod();
+      return;
+    }
+    if (this.activity === 'bike') {
+      this.dismountBike();
       return;
     }
     if (this.activity === 'row' || this.activity === 'ride_dragon' || this.activity === 'ferry') {
       this.disembarkBoat();
       return;
     }
-    // 陆地/游泳状态优先级：靠近游龙 -> 靠近划船 -> 靠水钓鱼
+
+    // 陆地/游泳状态优先级：共享单车(陆地) -> 游龙 -> 划船 -> 钓鱼
+    if (this.activity === 'run') {
+      const nearBike = this.bicycles.findNearestBike(this.position, 5.2);
+      if (nearBike) {
+        this.mountBikeByIndex(nearBike.index);
+        return;
+      }
+    }
+
     const dragonPos = new THREE.Vector3();
     this.boats.getDragonRaftRiderPose(dragonPos);
     if (Math.hypot(this.position.x - dragonPos.x, this.position.z - dragonPos.z) < 14.5) {
       this.activity = 'ride_dragon';
+      this.onBridge = false;
       this.moveTarget = null;
       this.audioRef?.playSplash();
       return;
@@ -528,6 +589,7 @@ export class PlayerController {
 
     if (Math.hypot(this.position.x - this.rowboatPos.x, this.position.z - this.rowboatPos.z) < 12.5) {
       this.activity = 'row';
+      this.onBridge = false;
       this.moveTarget = null;
       this.rowboatSpeed = 0;
       this.audioRef?.playRowStroke();
@@ -540,10 +602,13 @@ export class PlayerController {
   }
 
   public triggerFerry(): void {
-    if (!this.playMode) return;
+    if (!this.playMode || this.dronePiloting) return;
     if (this.activity === 'ferry') {
       this.disembarkBoat();
       return;
+    }
+    if (this.activity === 'bike') {
+      this.dismountBike();
     }
     const nearSouth = Math.hypot(this.position.x - DOCK_POS.x, this.position.z - DOCK_POS.z) < 28;
     const nearIsland = Math.hypot(this.position.x - ISLAND_DOCK_DROP.x, this.position.z - ISLAND_DOCK_DROP.z) < 28;
@@ -551,6 +616,7 @@ export class PlayerController {
 
     this.stopFishing();
     this.moveTarget = null;
+    this.onBridge = false;
     this.activity = 'ferry';
     if (nearSouth) {
       this.ferryFrac = 0;
@@ -592,10 +658,10 @@ export class PlayerController {
   }
 
   private disembarkBoat(): void {
+    this.onBridge = false;
     if (this.activity === 'row') {
       const sd = getShoreSignedDistance(this.rowboatPos.x, this.rowboatPos.z);
       if (sd > -9.0) {
-        // 寻找 8 方向上最近的陆地安全站立点
         let bestX = this.rowboatPos.x;
         let bestZ = this.rowboatPos.z;
         let bestSd = -999;
@@ -613,15 +679,14 @@ export class PlayerController {
           }
         }
         if (bestSd > -0.5) {
-          this.position.set(bestX, getWalkableHeight(bestX, bestZ), bestZ);
+          this.position.set(bestX, getWalkableHeight(bestX, bestZ, { allowBridge: false }), bestZ);
           this.activity = 'run';
           this.grounded = true;
           this.velocityY = 0;
           return;
         }
       }
-      // 深水区则跳入水中游泳
-      this.position.set(this.rowboatPos.x + 2.2, WATER_LEVEL - 0.55, this.rowboatPos.z);
+      this.position.set(this.rowboatPos.x + 2.2, WATER_LEVEL - 0.58, this.rowboatPos.z);
       this.activity = 'swim';
       this.audioRef?.playSplash();
       return;
@@ -636,7 +701,7 @@ export class PlayerController {
         this.position.copy(SOUTH_DOCK_DROP);
         this.activity = 'run';
       } else {
-        this.position.set(this.ferryGroup.position.x, WATER_LEVEL - 0.55, this.ferryGroup.position.z + 2.5);
+        this.position.set(this.ferryGroup.position.x, WATER_LEVEL - 0.58, this.ferryGroup.position.z + 2.5);
         this.activity = 'swim';
         this.audioRef?.playSplash();
       }
@@ -645,7 +710,7 @@ export class PlayerController {
     }
 
     if (this.activity === 'ride_dragon') {
-      this.position.set(this.position.x, WATER_LEVEL - 0.55, this.position.z + 2.6);
+      this.position.set(this.position.x, WATER_LEVEL - 0.58, this.position.z + 2.6);
       this.activity = 'swim';
       this.audioRef?.playSplash();
     }
@@ -653,7 +718,6 @@ export class PlayerController {
 
   private canFishHere(): boolean {
     if (this.activity !== 'run') return false;
-    // 在桥梁高拱顶（y > 3.0）上不钓鱼，岸边/草坡/码头均可
     if (this.position.y > 2.6) return false;
     const sd = getShoreSignedDistance(this.position.x, this.position.z);
     if (sd >= -1.2 && sd <= 8.5) return true;
@@ -663,13 +727,11 @@ export class PlayerController {
   }
 
   private startFishing(): void {
-    // 依据岸线有符号距离梯度自动面向水面
     const px = this.position.x;
     const pz = this.position.z;
     const gx = getShoreSignedDistance(px + 1, pz) - getShoreSignedDistance(px - 1, pz);
     const gz = getShoreSignedDistance(px, pz + 1) - getShoreSignedDistance(px, pz - 1);
     if (Math.hypot(gx, gz) > 0.05) {
-      // 负梯度方向指向水深处
       this.yaw = Math.atan2(-gx, -gz);
     }
     this.activity = 'fish';
@@ -679,7 +741,7 @@ export class PlayerController {
     this.bobberMesh.position.copy(this.bobberPos);
     this.bobberMesh.visible = true;
     this.fishingLine.visible = true;
-    this.rodGroup.visible = true;
+    this.hero.rodGroup.visible = true;
     this.audioRef?.playSplash();
   }
 
@@ -687,7 +749,7 @@ export class PlayerController {
     this.fishPhase = 'idle';
     this.bobberMesh.visible = false;
     this.fishingLine.visible = false;
-    this.rodGroup.visible = false;
+    this.hero.rodGroup.visible = false;
     if (this.activity === 'fish') this.activity = 'run';
   }
 
@@ -703,10 +765,9 @@ export class PlayerController {
       this.audioRef?.playCatchChime();
       this.bobberMesh.visible = false;
       this.fishingLine.visible = false;
-      this.rodGroup.visible = false;
+      this.hero.rodGroup.visible = false;
       this.activity = 'run';
     } else {
-      // 提前收竿取消
       this.stopFishing();
     }
   }
@@ -721,12 +782,59 @@ export class PlayerController {
   private resolveBuildingCollision(x: number, z: number): { x: number; z: number } {
     let rx = THREE.MathUtils.clamp(x, -340, 460);
     let rz = THREE.MathUtils.clamp(z, -245, 175);
-    for (let i = 0; i < this.buildingSpecs.length; i++) {
-      const b = this.buildingSpecs[i];
-      const hw = b.w * 0.52 + 0.65;
-      const hd = b.d * 0.52 + 0.65;
-      const dx = rx - b.x;
-      const dz = rz - b.z;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < this.buildingColliders.length; i++) {
+        const c = this.buildingColliders[i];
+        if (c.kind === 'circle') {
+          const dx = rx - c.x;
+          const dz = rz - c.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < c.r * c.r) {
+            const d = Math.sqrt(dSq) || 0.001;
+            const push = c.r - d;
+            rx += (dx / d) * push;
+            rz += (dz / d) * push;
+          }
+          continue;
+        }
+        const dx = rx - c.x;
+        const dz = rz - c.z;
+        if (!c.rotY) {
+          if (Math.abs(dx) < c.hw && Math.abs(dz) < c.hd) {
+            const penX = c.hw - Math.abs(dx);
+            const penZ = c.hd - Math.abs(dz);
+            if (penX < penZ) rx += dx >= 0 ? penX : -penX;
+            else rz += dz >= 0 ? penZ : -penZ;
+          }
+        } else {
+          const cos = Math.cos(c.rotY);
+          const sin = Math.sin(c.rotY);
+          const lx = dx * cos - dz * sin;
+          const lz = dx * sin + dz * cos;
+          if (Math.abs(lx) < c.hw && Math.abs(lz) < c.hd) {
+            const penX = c.hw - Math.abs(lx);
+            const penZ = c.hd - Math.abs(lz);
+            const plx = penX < penZ ? (lx >= 0 ? penX : -penX) : 0;
+            const plz = penX < penZ ? 0 : (lz >= 0 ? penZ : -penZ);
+            rx += plx * cos + plz * sin;
+            rz += -plx * sin + plz * cos;
+          }
+        }
+      }
+    }
+    return { x: rx, z: rz };
+  }
+
+  /** 游泳时仅与水中 16 座桥墩做水平推开碰撞，允许直接从桥洞下畅游穿过 */
+  private resolveBridgePierCollision(x: number, z: number): { x: number; z: number } {
+    let rx = x;
+    let rz = z;
+    const hw = 6.0;
+    const hd = 2.4;
+    for (let i = 0; i < this.bridgePiers.length; i++) {
+      const pier = this.bridgePiers[i];
+      const dx = rx - pier.x;
+      const dz = rz - pier.y;
       if (Math.abs(dx) < hw && Math.abs(dz) < hd) {
         const penX = hw - Math.abs(dx);
         const penZ = hd - Math.abs(dz);
@@ -741,22 +849,39 @@ export class PlayerController {
     dt: number,
     elapsed: number,
     camera: THREE.PerspectiveCamera,
-    targetToFollow: THREE.Vector3
+    targetToFollow: THREE.Vector3,
+    nightFactor = 0
   ): THREE.Vector4 {
     this.tmpWake.set(0, 0, 0, 0);
+    this.bicycles.updateNightLights(nightFactor);
 
-    // 自由更新摆渡船动画（即便是观赏/非搭乘时也在起点静静微晃）
+    // 自由更新摆渡船动画
     if (this.activity !== 'ferry') {
       this.ferryGroup.position.y = WATER_LEVEL + 0.06 + Math.sin(elapsed * 1.9) * 0.04;
     }
 
-    if (!this.playMode) {
+    // 非游玩/或无人机接管时，主角保持当前站立/持遥控器姿态
+    if (!this.playMode || this.dronePiloting) {
+      const animState: HeroAnimState = this.dronePiloting ? 'drone' : 'idle';
+      this.heroGroup.position.copy(this.position);
+      this.heroGroup.rotation.y = this.yaw;
+      this.hero.updatePose(animState, dt, {
+        elapsed,
+        walkPhase: 0,
+        sprinting: false,
+        celebrating: false,
+        oarPhase: 0,
+        fishBite: false,
+        pedalAngle: 0,
+        steerAngle: 0,
+        bikeSpeedRatio: 0,
+        droneLookPitch: this.droneLookPitch,
+      });
       return this.tmpWake;
     }
 
     this.prevTrackPos.copy(this.position);
 
-    // 计算相对相机水平方向的输入向量
     camera.getWorldDirection(this.camFwd);
     this.camFwd.y = 0;
     if (this.camFwd.lengthSq() > 0.0001) this.camFwd.normalize();
@@ -769,8 +894,10 @@ export class PlayerController {
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) inRight += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) inRight -= 1;
     inRight += this.joyX;
-    inForward -= this.joyY; // 摇杆向上为 negative Y
+    inForward -= this.joyY;
     const sprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+
+    let isMovingNow = false;
 
     // --- 状态机更新 ---
     if (this.activity === 'run' || this.activity === 'swim') {
@@ -787,8 +914,8 @@ export class PlayerController {
         }
       }
 
-      const moving = this.moveDir.lengthSq() > 0.001;
-      if (moving) {
+      isMovingNow = this.moveDir.lengthSq() > 0.001;
+      if (isMovingNow) {
         this.moveDir.normalize();
         const targetYaw = Math.atan2(this.moveDir.x, this.moveDir.z);
         let diff = targetYaw - this.yaw;
@@ -800,24 +927,37 @@ export class PlayerController {
           this.activity === 'swim'
             ? sprinting
               ? 8.8
-              : 5.4
+              : 5.6
             : sprinting
               ? 13.5
               : 7.4;
 
-        const next = this.resolveBuildingCollision(
+        let next = this.resolveBuildingCollision(
           this.position.x + this.moveDir.x * speed * dt,
           this.position.z + this.moveDir.z * speed * dt
         );
+        if (this.activity === 'swim') {
+          next = this.resolveBridgePierCollision(next.x, next.z);
+        }
         this.position.x = next.x;
         this.position.z = next.z;
         this.walkPhase += dt * (sprinting ? 14 : 9.5);
       }
 
-      const walkY = getWalkableHeight(this.position.x, this.position.z);
-      const onStructure = isOnWalkableStructure(this.position.x, this.position.z);
-
       if (this.activity === 'run') {
+        const bridgeY = getBridgeSurfaceY(this.position.x, this.position.z);
+        if (bridgeY !== null && (this.onBridge || Math.abs(bridgeY - this.position.y) <= 2.4)) {
+          this.onBridge = true;
+        } else {
+          this.onBridge = false;
+        }
+
+        const walkY = getWalkableHeight(this.position.x, this.position.z, {
+          allowBridge: this.onBridge,
+          currentY: this.position.y,
+        });
+        const onDock = getDockHeight(this.position.x, this.position.z) !== null;
+
         if (!this.grounded) {
           this.velocityY -= 24.0 * dt;
           this.position.y += this.velocityY * dt;
@@ -829,19 +969,21 @@ export class PlayerController {
         } else {
           this.position.y = THREE.MathUtils.lerp(this.position.y, walkY, Math.min(1, dt * 18));
         }
-        // 入水判定（非桥梁/码头且脚下水深足够深）
-        if (!onStructure && walkY < -0.35 && this.position.y <= WATER_LEVEL - 0.28) {
+
+        // 入水判定（非桥梁且非码头且脚下水深足够深）
+        if (!this.onBridge && !onDock && walkY < -0.35 && this.position.y <= WATER_LEVEL - 0.28) {
           this.activity = 'swim';
+          this.onBridge = false;
           this.grounded = false;
           this.velocityY = 0;
-          this.position.y = WATER_LEVEL - 0.55;
+          this.position.y = WATER_LEVEL - 0.58;
           this.audioRef?.playSplash();
         }
       } else {
-        // 游泳状态
+        // 游泳态：高度强制锁定在水面，绝对忽略桥面高度，允许直穿桥洞！
+        this.onBridge = false;
         this.position.y = WATER_LEVEL - 0.58 + Math.sin(elapsed * 4.0) * 0.04;
-        if (moving) {
-          this.swimWakeStrength = Math.min(1, this.swimWakeStrength + dt * 4);
+        if (isMovingNow) {
           this.tmpWake.set(
             this.position.x + Math.sin(this.yaw) * 0.8,
             this.position.z + Math.cos(this.yaw) * 0.8,
@@ -849,16 +991,113 @@ export class PlayerController {
             Math.cos(this.yaw)
           );
         }
-        // 游回浅滩或踏上码头台阶时自动起身
-        if (walkY > 0.25) {
+        // 游上自然岸边斜坡或低矮码头台阶才切回陆地行走
+        const groundY = getGroundHeight(this.position.x, this.position.z);
+        const dockY = getDockHeight(this.position.x, this.position.z);
+        if (groundY > 0.22 || dockY !== null) {
           this.activity = 'run';
-          this.position.y = walkY;
+          this.position.y = dockY ?? groundY;
           this.grounded = true;
           this.audioRef?.playSplash();
         }
       }
+    } else if (this.activity === 'bike') {
+      // 共享单车骑行物理（明快速度、转向压弯、防落水岸线保护）
+      this.moveDir.set(0, 0, 0);
+      if (Math.abs(inForward) > 0.05 || Math.abs(inRight) > 0.05) {
+        this.moveDir.addScaledVector(this.camFwd, inForward).addScaledVector(this.camRight, inRight);
+      } else if (this.moveTarget) {
+        const dx = this.moveTarget.x - this.position.x;
+        const dz = this.moveTarget.z - this.position.z;
+        if (Math.hypot(dx, dz) > 1.2) {
+          this.moveDir.set(dx, 0, dz);
+        } else {
+          this.moveTarget = null;
+        }
+      }
+
+      isMovingNow = this.moveDir.lengthSq() > 0.001;
+      const topSpeed = sprinting ? 19.5 : 14.5;
+      let steerTarget = 0;
+
+      if (isMovingNow) {
+        this.moveDir.normalize();
+        const targetYaw = Math.atan2(this.moveDir.x, this.moveDir.z);
+        let diff = targetYaw - this.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        const turnStep = diff * Math.min(1, dt * 6.5);
+        this.yaw += turnStep;
+        steerTarget = THREE.MathUtils.clamp(diff * 0.65, -0.45, 0.45);
+        this.bikeSpeed = THREE.MathUtils.lerp(this.bikeSpeed, topSpeed, Math.min(1, dt * 4.5));
+      } else {
+        this.bikeSpeed *= Math.exp(-3.4 * dt);
+      }
+
+      this.bikeSteer = THREE.MathUtils.lerp(this.bikeSteer, steerTarget, Math.min(1, dt * 10));
+      const speedNorm = THREE.MathUtils.clamp(this.bikeSpeed / 19.5, 0, 1);
+      this.bikeLean = THREE.MathUtils.lerp(this.bikeLean, -this.bikeSteer * speedNorm * 0.48, Math.min(1, dt * 9));
+
+      if (this.bikeSpeed > 0.15) {
+        const stepX = Math.sin(this.yaw) * this.bikeSpeed * dt;
+        const stepZ = Math.cos(this.yaw) * this.bikeSpeed * dt;
+        const cand = this.resolveBuildingCollision(this.position.x + stepX, this.position.z + stepZ);
+
+        // 只要处于任意桥梁路面范围（含引桥缓坡）内，直接放行并贴合拱桥弧度；仅在非桥梁区拦截深水岸线
+        const onBridgeArea = isOnBridgeRoad(cand.x, cand.z);
+        const candBridgeY = getBridgeSurfaceY(cand.x, cand.z);
+        const canUseBridge = onBridgeArea || (candBridgeY !== null && (this.onBridge || Math.abs(candBridgeY - this.position.y) <= 2.8));
+        const candDock = getDockHeight(cand.x, cand.z) !== null;
+        const candSd = getShoreSignedDistance(cand.x, cand.z);
+
+        if (canUseBridge || candDock || candSd >= 0.85) {
+          this.position.x = cand.x;
+          this.position.z = cand.z;
+          this.onBridge = canUseBridge;
+        } else {
+          // 沿岸滑移并减速防落入湖中
+          const tryX = this.resolveBuildingCollision(this.position.x + stepX, this.position.z);
+          const tryZ = this.resolveBuildingCollision(this.position.x, this.position.z + stepZ);
+          if (isOnBridgeRoad(tryX.x, tryX.z) || getShoreSignedDistance(tryX.x, tryX.z) >= 0.85) {
+            this.position.x = tryX.x;
+            this.onBridge = isOnBridgeRoad(tryX.x, tryX.z);
+          } else if (isOnBridgeRoad(tryZ.x, tryZ.z) || getShoreSignedDistance(tryZ.x, tryZ.z) >= 0.85) {
+            this.position.z = tryZ.z;
+            this.onBridge = isOnBridgeRoad(tryZ.x, tryZ.z);
+          } else {
+            this.bikeSpeed *= 0.25;
+          }
+        }
+      }
+
+      if (isOnBridgeRoad(this.position.x, this.position.z)) {
+        this.onBridge = true;
+      }
+
+      const bikeGroundY = getWalkableHeight(this.position.x, this.position.z, {
+        allowBridge: this.onBridge,
+        currentY: this.position.y,
+      });
+      this.position.y = THREE.MathUtils.lerp(this.position.y, bikeGroundY, Math.min(1, dt * 22));
+
+      const aheadX = this.position.x + Math.sin(this.yaw) * 0.9;
+      const aheadZ = this.position.z + Math.cos(this.yaw) * 0.9;
+      const aheadY = getWalkableHeight(aheadX, aheadZ, {
+        allowBridge: this.onBridge || isOnBridgeRoad(aheadX, aheadZ),
+        currentY: this.position.y,
+      });
+      const pitchSlope = THREE.MathUtils.clamp(Math.atan2(this.position.y - aheadY, 0.9), -0.32, 0.32);
+
+      this.pedalAngle = this.bicycles.updateActiveBike(
+        this.position,
+        this.yaw,
+        this.bikeSpeed,
+        this.bikeSteer,
+        this.bikeLean,
+        pitchSlope,
+        dt
+      );
     } else if (this.activity === 'row') {
-      // 玩家划船物理与转向
       const turnInput = -inRight;
       this.rowboatYaw += turnInput * 1.9 * dt;
       if (Math.abs(inForward) > 0.05) {
@@ -879,7 +1118,6 @@ export class PlayerController {
       const candX = this.rowboatPos.x + fwdX * this.rowboatSpeed * dt;
       const candZ = this.rowboatPos.z + fwdZ * this.rowboatSpeed * dt;
 
-      // 保持在可航行水域（sd <= -1.2）
       if (getShoreSignedDistance(candX, candZ) <= -1.2) {
         this.rowboatPos.x = candX;
         this.rowboatPos.z = candZ;
@@ -938,14 +1176,12 @@ export class PlayerController {
           this.audioRef?.playSplash();
         }
       } else if (this.fishPhase === 'bite') {
-        // 咬钩剧烈下沉抖动
         this.bobberMesh.position.set(
           this.bobberPos.x + Math.sin(elapsed * 28) * 0.08,
           WATER_LEVEL - 0.16 + Math.sin(elapsed * 24) * 0.07,
           this.bobberPos.z
         );
         if (this.fishTimer <= 0) {
-          // 错过提竿重新抛竿等待
           this.fishPhase = 'waiting';
           this.fishTimer = 2.6 + Math.random() * 2.4;
         }
@@ -958,37 +1194,36 @@ export class PlayerController {
     }
     if (this.celebrateTimer > 0) this.celebrateTimer = Math.max(0, this.celebrateTimer - dt);
 
-    // --- 更新 Q 版小人姿态动画 ---
-    this.heroGroup.position.copy(this.position);
-    this.heroGroup.rotation.y = this.yaw;
+    // --- 同步现代航拍旅人位置与骨骼姿态 ---
+    if (this.activity === 'bike') {
+      this.heroGroup.position.set(this.position.x, this.position.y + 0.42, this.position.z);
+      this.heroGroup.rotation.set(0, this.yaw, this.bikeLean);
+    } else {
+      this.heroGroup.position.copy(this.position);
+      this.heroGroup.rotation.set(0, this.yaw, 0);
+    }
 
-    if (this.activity === 'swim') {
-      this.bodyPivot.rotation.set(Math.PI * 0.38, 0, 0);
-      this.bodyPivot.position.y = 0.45;
-      this.headPivot.rotation.x = -Math.PI * 0.25;
-      this.armL.rotation.x = -Math.PI * 0.5 + Math.sin(elapsed * 7.5) * 0.7;
-      this.armR.rotation.x = -Math.PI * 0.5 - Math.sin(elapsed * 7.5) * 0.7;
-      this.legL.rotation.x = Math.sin(elapsed * 8.0) * 0.45;
-      this.legR.rotation.x = -Math.sin(elapsed * 8.0) * 0.45;
-    } else if (this.activity === 'row' || this.activity === 'ferry' || this.activity === 'ride_dragon') {
-      this.bodyPivot.rotation.set(0, 0, 0);
-      this.bodyPivot.position.y = -0.18;
-      this.headPivot.rotation.x = 0;
-      const rowOsc = this.activity === 'row' ? Math.sin(this.oarPhase) * 0.32 : 0;
-      this.armL.rotation.x = -0.55 + rowOsc;
-      this.armR.rotation.x = -0.55 + rowOsc;
-      this.legL.rotation.x = -Math.PI * 0.45;
-      this.legR.rotation.x = -Math.PI * 0.45;
-    } else if (this.activity === 'fish') {
-      this.bodyPivot.rotation.set(0, 0, 0);
-      this.bodyPivot.position.y = -0.22;
-      this.headPivot.rotation.x = this.fishPhase === 'bite' ? -0.18 : 0.1;
-      this.armL.rotation.x = -0.2;
-      this.armR.rotation.x = this.fishPhase === 'bite' ? -0.95 + Math.sin(elapsed * 18) * 0.15 : -0.68;
-      this.legL.rotation.x = -Math.PI * 0.45;
-      this.legR.rotation.x = -Math.PI * 0.45;
+    const animState: HeroAnimState =
+      this.activity === 'run'
+        ? isMovingNow
+          ? 'run'
+          : 'idle'
+        : this.activity;
 
-      // 更新钓竿尖端到浮标的连线
+    this.hero.updatePose(animState, dt, {
+      elapsed,
+      walkPhase: this.walkPhase,
+      sprinting,
+      celebrating: this.celebrateTimer > 0,
+      oarPhase: this.oarPhase,
+      fishBite: this.fishPhase === 'bite',
+      pedalAngle: this.pedalAngle,
+      steerAngle: this.bikeSteer,
+      bikeSpeedRatio: THREE.MathUtils.clamp(this.bikeSpeed / 19.5, 0, 1),
+      droneLookPitch: this.droneLookPitch,
+    });
+
+    if (this.activity === 'fish') {
       const rodTipX = this.position.x + Math.sin(this.yaw) * 2.15;
       const rodTipY = this.position.y + 1.95;
       const rodTipZ = this.position.z + Math.cos(this.yaw) * 2.15;
@@ -999,33 +1234,16 @@ export class PlayerController {
       this.linePosArr[4] = this.bobberMesh.position.y + 0.15;
       this.linePosArr[5] = this.bobberMesh.position.z;
       (this.fishingLine.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
-    } else {
-      // 陆地站立/奔跑/欢呼
-      this.bodyPivot.rotation.set(0, 0, 0);
-      this.headPivot.rotation.x = this.celebrateTimer > 0 ? -0.35 : 0;
-      const isRunMoving = this.keys.size > 0 || Math.hypot(this.joyX, this.joyY) > 0.1 || this.moveTarget !== null;
-      const swing = isRunMoving ? Math.sin(this.walkPhase) * 0.72 : 0;
-      this.bodyPivot.position.y = isRunMoving ? Math.abs(Math.sin(this.walkPhase)) * 0.09 : Math.sin(elapsed * 2.2) * 0.025;
-      this.legL.rotation.x = swing;
-      this.legR.rotation.x = -swing;
-      if (this.celebrateTimer > 0) {
-        this.armL.rotation.x = -2.4 + Math.sin(elapsed * 10) * 0.25;
-        this.armR.rotation.x = -2.4 - Math.sin(elapsed * 10) * 0.25;
-      } else {
-        this.armL.rotation.x = -swing * 0.85;
-        this.armR.rotation.x = swing * 0.85;
-      }
     }
-    this.scarfTail.rotation.x = 0.4 + Math.sin(elapsed * 5.2) * 0.18 + (this.keys.size > 0 ? 0.35 : 0);
 
-    // --- 相机第三人称平滑跟随（仅将本帧玩家位移量叠加给相机与 OrbitControls target，保留 360° 自由拖转）---
+    // 第三人称平滑跟随
     const dx = this.position.x - this.prevTrackPos.x;
     const dy = this.position.y - this.prevTrackPos.y;
     const dz = this.position.z - this.prevTrackPos.z;
     camera.position.x += dx;
     camera.position.y += dy;
     camera.position.z += dz;
-    targetToFollow.set(this.position.x, this.position.y + 1.85, this.position.z);
+    targetToFollow.set(this.position.x, this.position.y + 1.75, this.position.z);
 
     return this.tmpWake;
   }
@@ -1038,6 +1256,8 @@ export class PlayerController {
     const nearIslandDock = Math.hypot(px - ISLAND_DOCK_DROP.x, pz - ISLAND_DOCK_DROP.z) < 28;
     const nearDock = nearSouthDock ? 'south' : nearIslandDock ? 'island' : null;
     const nearWater = this.canFishHere();
+    const nearBikeObj = this.activity === 'run' ? this.bicycles.findNearestBike(this.position, 5.2) : null;
+    const nearBike = Boolean(nearBikeObj);
 
     let locationName = '龙湖南岸绿道';
     if (this.activity === 'swim' || this.activity === 'row' || this.activity === 'ferry' || this.activity === 'ride_dragon') {
@@ -1053,7 +1273,9 @@ export class PlayerController {
     }
 
     const actions: PlayerContextAction[] = [];
-    if (this.activity === 'fish') {
+    if (this.activity === 'bike') {
+      actions.push({ id: 'dismount_bike', keyHint: 'F', label: '下车停好共享单车', highlight: true });
+    } else if (this.activity === 'fish') {
       if (this.fishPhase === 'bite') {
         actions.push({ id: 'pull_fish', keyHint: 'Space / F', label: '⚡ 咬钩了！立即提竿！', highlight: true });
       } else {
@@ -1062,6 +1284,9 @@ export class PlayerController {
     } else if (this.activity === 'row' || this.activity === 'ferry' || this.activity === 'ride_dragon') {
       actions.push({ id: 'disembark', keyHint: 'F', label: getShoreSignedDistance(px, pz) > -9.0 ? '靠岸下船' : '跳入湖中' });
     } else {
+      if (nearBike) {
+        actions.push({ id: 'mount_bike', keyHint: 'F', label: '骑上共享单车兜风', highlight: true });
+      }
       const dragonPos = new THREE.Vector3();
       this.boats.getDragonRaftRiderPose(dragonPos);
       if (Math.hypot(px - dragonPos.x, pz - dragonPos.z) < 14.5) {
@@ -1090,6 +1315,7 @@ export class PlayerController {
       onIsland: onIsl,
       nearDock,
       nearWater,
+      nearBike,
       fishPhase: this.fishPhase,
       lastCatch: this.lastCatch,
       totalFishCaught: this.totalFishCaught,

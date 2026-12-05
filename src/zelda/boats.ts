@@ -8,7 +8,157 @@ const boatHullMat = toonMat({ color: '#f4f0e6', rim: 0.9, roofMask: false });
 const boatDeckMat = toonMat({ color: '#b48b5e', rim: 0.5, roofMask: false });
 const boatTrimMat = toonMat({ color: '#385c78', rim: 0.7, roofMask: false });
 
-/** 圆润玩具感小游船（用于 3 艘巡航游船及码头停靠游船） */
+const duckBodyMat = toonMat({ color: '#ffd43b', rim: 0.9, roofMask: false });
+const duckWingMat = toonMat({ color: '#f6bc24', rim: 0.85, roofMask: false });
+const duckBillMat = toonMat({ color: '#ff7b24', rim: 0.7, roofMask: false });
+const duckEyeMat = toonMat({ color: '#1b2230', rim: 0.1, roofMask: false, warmCool: false });
+const duckEyeGlintMat = toonMat({ color: '#ffffff', rim: 0.0, roofMask: false, warmCool: false, snow: false });
+
+const swanBodyMat = toonMat({ color: '#fafcff', rim: 0.95, roofMask: false });
+const swanWingMat = toonMat({ color: '#edf3fa', rim: 0.9, roofMask: false });
+const swanBeakMat = toonMat({ color: '#f47b26', rim: 0.65, roofMask: false });
+
+/** 圆润可爱小黄鸭脚踏游船（朝 +Z 前进） */
+export function createYellowDuckBoatMesh(cabinLightMat: THREE.MeshToonMaterial): THREE.Group {
+  const duck = new THREE.Group();
+
+  // 圆润鹅卵石感鸭身浮体
+  const body = new THREE.Mesh(new THREE.SphereGeometry(1.45, 14, 12), duckBodyMat);
+  body.scale.set(0.95, 0.56, 1.85);
+  body.position.set(0, 0.42, -0.15);
+  body.castShadow = true;
+  duck.add(body);
+
+  // 微微上翘的鸭尾
+  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.15, 8), duckWingMat);
+  tail.rotation.x = -Math.PI * 0.34;
+  tail.position.set(0, 0.96, -2.55);
+  tail.castShadow = true;
+  duck.add(tail);
+
+  // 两侧圆润小翅膀
+  for (const sx of [-1, 1]) {
+    const wing = new THREE.Mesh(new THREE.SphereGeometry(0.65, 10, 8), duckWingMat);
+    wing.scale.set(0.32, 0.55, 1.45);
+    wing.rotation.z = sx * 0.22;
+    wing.position.set(sx * 1.28, 0.72, -0.25);
+    wing.castShadow = true;
+    duck.add(wing);
+  }
+
+  // 抬起的小黄鸭脖与圆润鸭头（前侧 +Z）
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.62, 1.05, 12), duckBodyMat);
+  neck.rotation.x = 0.16;
+  neck.position.set(0, 1.28, 1.55);
+  neck.castShadow = true;
+  duck.add(neck);
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.66, 14, 12), duckBodyMat);
+  head.scale.set(1.02, 0.96, 1.06);
+  head.position.set(0, 2.02, 1.72);
+  head.castShadow = true;
+  duck.add(head);
+
+  // 扁橘色鸭嘴
+  const bill = new THREE.Mesh(new RoundedBoxGeometry(0.66, 0.24, 0.62, 2, 0.1), duckBillMat);
+  bill.position.set(0, 1.88, 2.38);
+  bill.castShadow = true;
+  duck.add(bill);
+
+  // 双眼与白色高光点
+  for (const sx of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), duckEyeMat);
+    eye.position.set(sx * 0.36, 2.15, 2.18);
+    const glint = new THREE.Mesh(new THREE.SphereGeometry(0.04, 6, 6), duckEyeGlintMat);
+    glint.position.set(sx * 0.39, 2.20, 2.26);
+    duck.add(eye, glint);
+  }
+
+  // 座舱长椅与船头微暖小灯
+  const cockpit = new THREE.Mesh(new RoundedBoxGeometry(1.18, 0.45, 1.75, 2, 0.1), cabinLightMat);
+  cockpit.position.set(0, 0.95, -0.45);
+  duck.add(cockpit);
+
+  const bowLamp = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), cabinLightMat);
+  bowLamp.position.set(0, 0.72, 2.48);
+  duck.add(bowLamp);
+
+  duck.traverse((o) => o.layers.set(1));
+  return duck;
+}
+
+/** 优雅白天鹅游船（S 形修长天鹅颈 + 层叠白羽翼，朝 +Z 前进） */
+export function createWhiteSwanBoatMesh(cabinLightMat: THREE.MeshToonMaterial): THREE.Group {
+  const swan = new THREE.Group();
+
+  // 流线白色天鹅船体
+  const body = new THREE.Mesh(new THREE.SphereGeometry(1.42, 14, 12), swanBodyMat);
+  body.scale.set(0.88, 0.52, 2.02);
+  body.position.set(0, 0.42, -0.1);
+  body.castShadow = true;
+  swan.add(body);
+
+  // 优雅 S 形弯曲天鹅颈
+  const neckCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.75, 1.85),
+    new THREE.Vector3(0, 1.48, 2.32),
+    new THREE.Vector3(0, 2.25, 1.98),
+    new THREE.Vector3(0, 2.68, 2.38),
+  ]);
+  const neck = new THREE.Mesh(new THREE.TubeGeometry(neckCurve, 14, 0.25, 10, false), swanBodyMat);
+  neck.castShadow = true;
+  swan.add(neck);
+
+  // 精巧天鹅头部 + 橘色扁喙 + 黑眼
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.36, 12, 10), swanBodyMat);
+  head.scale.set(0.88, 0.9, 1.18);
+  head.position.set(0, 2.72, 2.52);
+  head.castShadow = true;
+  swan.add(head);
+
+  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.56, 8), swanBeakMat);
+  beak.rotation.x = Math.PI * 0.54;
+  beak.position.set(0, 2.62, 2.98);
+  swan.add(beak);
+
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), duckEyeMat);
+  knob.position.set(0, 2.76, 2.82);
+  swan.add(knob);
+
+  for (const sx of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), duckEyeMat);
+    eye.position.set(sx * 0.24, 2.78, 2.66);
+    swan.add(eye);
+
+    // 两侧收拢层叠白羽翼
+    const wingOuter = new THREE.Mesh(new THREE.SphereGeometry(0.76, 12, 8), swanWingMat);
+    wingOuter.scale.set(0.28, 0.68, 1.78);
+    wingOuter.rotation.set(-0.16, 0, sx * 0.18);
+    wingOuter.position.set(sx * 1.18, 0.96, -0.32);
+    wingOuter.castShadow = true;
+
+    const wingTip = new THREE.Mesh(new THREE.ConeGeometry(0.36, 1.25, 6), swanBodyMat);
+    wingTip.rotation.x = -Math.PI * 0.42;
+    wingTip.rotation.z = sx * 0.14;
+    wingTip.position.set(sx * 0.98, 1.32, -2.18);
+    swan.add(wingOuter, wingTip);
+  }
+
+  // 上翘白尾羽与座舱微暖座椅灯
+  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.44, 1.25, 6), swanBodyMat);
+  tail.rotation.x = -Math.PI * 0.32;
+  tail.position.set(0, 1.02, -2.75);
+  swan.add(tail);
+
+  const cockpit = new THREE.Mesh(new RoundedBoxGeometry(1.12, 0.42, 1.85, 2, 0.1), cabinLightMat);
+  cockpit.position.set(0, 0.92, -0.35);
+  swan.add(cockpit);
+
+  swan.traverse((o) => o.layers.set(1));
+  return swan;
+}
+
+/** 圆润玩具感小游船（用于常规巡航游船及码头停靠游船） */
 export function createBoatMesh(canopyColor: string, cabinLightMat: THREE.MeshToonMaterial): THREE.Group {
   const boat = new THREE.Group();
 
@@ -166,12 +316,11 @@ export interface BoatsAndDragonHandle {
   update: (elapsed: number, nightFactor: number, sunsetFactor: number) => void;
 }
 
-/** 创建 3 艘独立航道糖果色游船 + 1 条 11 截清晰分离、无护栏游龙竹筏 */
+/** 创建 6 艘多造型巡航游船（2 小黄鸭 + 2 白天鹅 + 2 经典游船）+ 1 条 11 截游龙竹筏 */
 export function createZeldaBoatsAndDragonRaft(): BoatsAndDragonHandle {
   const group = new THREE.Group();
 
-  // --- 1. 3 艘独立航道游船 ---
-  const canopyColors = ['#f0c04a', '#4f8fd0', '#e0604c'];
+  // --- 1. 6 艘巡航游船（每条航线 2 艘，半圈错峰，避免碰撞）---
   const boatCabinLightMat = toonMat({
     color: '#ffe8b8',
     emissive: '#ffc46b',
@@ -181,14 +330,34 @@ export function createZeldaBoatsAndDragonRaft(): BoatsAndDragonHandle {
   });
 
   const boatRoutes = BOAT_ROUTES_POINTS.map((pts) => new THREE.CatmullRomCurve3(pts, true));
-  const cruisingBoats = boatRoutes.map((curve, idx) => {
-    const mesh = createBoatMesh(canopyColors[idx], boatCabinLightMat);
+  const boatSpecs: Array<{
+    routeIdx: number;
+    kind: 'duck' | 'swan' | 'classic';
+    canopyColor?: string;
+    speed: number;
+    phase: number;
+  }> = [
+    { routeIdx: 0, kind: 'duck', speed: 0.0105, phase: 0.08 },
+    { routeIdx: 0, kind: 'classic', canopyColor: '#e0604c', speed: 0.0105, phase: 0.58 },
+    { routeIdx: 1, kind: 'swan', speed: 0.0115, phase: 0.18 },
+    { routeIdx: 1, kind: 'duck', speed: 0.0115, phase: 0.68 },
+    { routeIdx: 2, kind: 'classic', canopyColor: '#4f8fd0', speed: 0.0095, phase: 0.12 },
+    { routeIdx: 2, kind: 'swan', speed: 0.0095, phase: 0.62 },
+  ];
+
+  const cruisingBoats = boatSpecs.map((spec) => {
+    const mesh =
+      spec.kind === 'duck'
+        ? createYellowDuckBoatMesh(boatCabinLightMat)
+        : spec.kind === 'swan'
+          ? createWhiteSwanBoatMesh(boatCabinLightMat)
+          : createBoatMesh(spec.canopyColor ?? '#f0c04a', boatCabinLightMat);
     group.add(mesh);
     return {
       mesh,
-      curve,
-      speed: 0.01 + idx * 0.002,
-      phase: idx * 0.31,
+      curve: boatRoutes[spec.routeIdx],
+      speed: spec.speed,
+      phase: spec.phase,
     };
   });
 
@@ -277,13 +446,7 @@ export function createZeldaBoatsAndDragonRaft(): BoatsAndDragonHandle {
     raftFollowLights.push(pl);
   }
 
-  const boatWakes: THREE.Vector4[] = [
-    new THREE.Vector4(0, 0, 0, 0),
-    new THREE.Vector4(0, 0, 0, 0),
-    new THREE.Vector4(0, 0, 0, 0),
-    new THREE.Vector4(0, 0, 0, 0),
-    new THREE.Vector4(0, 0, 0, 0),
-  ];
+  const boatWakes: THREE.Vector4[] = Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 0));
 
   const tmpPt = new THREE.Vector3();
   const tmpTan = new THREE.Vector3();
@@ -316,8 +479,8 @@ export function createZeldaBoatsAndDragonRaft(): BoatsAndDragonHandle {
       raftWorldPositions[i].copy(seg.position);
     }
 
-    // 龙头前端 2.1m 处发出 Kelvin V 字尾波
-    boatWakes[3].set(
+    // 龙头前端 2.1m 处发出柔和尾波（第 7 号槽位）
+    boatWakes[6].set(
       raftWorldPositions[0].x + headFwdX * 2.1,
       raftWorldPositions[0].z + headFwdZ * 2.1,
       headFwdX,

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 export const WATER_LEVEL = 0;
 export const LAND_Y = 1.3;
+export const ROAD_Y = LAND_Y + 0.04;
 
 export const BRIDGE_XS = [-255, -165, -70, 32] as const;
 
@@ -53,23 +54,49 @@ export function isWater(x: number, z: number): boolean {
   return true;
 }
 
-/** 跨湖拱桥桥面高度（u 归一于 [-0.5, 0.5]） */
-export function getBridgeDeckY(bx: number, z: number): number {
-  const nz = northShoreZ(bx) - 3;
-  const sz = southShoreZ(bx) + 3;
-  const spanLen = sz - nz;
-  const centerZ = (nz + sz) * 0.5;
-  const u = THREE.MathUtils.clamp((z - centerZ) / spanLen, -0.5, 0.5);
-  return 3.5 + (1.0 - 4.0 * u * u) * 2.35 + 0.52;
+/** 获取桥梁南北引桥起止 Z 与水域岸线 Z（含两侧 22m 缓坡引桥，与地面公路零落差平顺衔接） */
+export function getBridgeZBounds(bx: number): { zMin: number; zMax: number; nShore: number; sShore: number } {
+  const nShore = northShoreZ(bx);
+  const sShore = southShoreZ(bx);
+  return {
+    nShore,
+    sShore,
+    zMin: nShore - 22,
+    zMax: sShore + 22,
+  };
 }
 
-/** 获取全部 4 座跨湖桥的 16 个桥墩坐标 */
+/** 跨湖拱桥 + 引桥连续平滑高度曲线（两端精确归平至 ROAD_Y = 1.34，零断层台阶） */
+export function getBridgeDeckY(bx: number, z: number): number {
+  const { zMin, zMax } = getBridgeZBounds(bx);
+  if (z <= zMin || z >= zMax) return ROAD_Y;
+  const t = (z - zMin) / (zMax - zMin);
+  return ROAD_Y + 4.85 * Math.pow(Math.sin(t * Math.PI), 1.35);
+}
+
+/** 判断坐标 (x, z) 是否位于任意跨湖拱桥及引桥路面上（用于单车与行人无阻上桥） */
+export function isOnBridgeRoad(x: number, z: number): boolean {
+  for (const bx of BRIDGE_XS) {
+    if (Math.abs(x - bx) <= 5.6) {
+      const { zMin, zMax } = getBridgeZBounds(bx);
+      if (z >= zMin && z <= zMax) return true;
+    }
+  }
+  return false;
+}
+
+/** 获取指定桥梁及前后地面道路的连续高度（供过桥车辆与单车使用） */
+export function getContinuousBridgeRoadY(bx: number, z: number): number {
+  return getBridgeDeckY(bx, z);
+}
+
+/** 获取全部 4 座跨湖桥的 16 个水中桥墩坐标 */
 export function getAllPiers(): THREE.Vector2[] {
   const piers: THREE.Vector2[] = [];
   const pierOffsets = [-0.33, -0.155, 0.155, 0.33];
   for (const bx of BRIDGE_XS) {
-    const nz = northShoreZ(bx) - 3;
-    const sz = southShoreZ(bx) + 3;
+    const nz = northShoreZ(bx) - 2;
+    const sz = southShoreZ(bx) + 2;
     const spanLen = sz - nz;
     const centerZ = (nz + sz) * 0.5;
     for (const pf of pierOffsets) {
@@ -244,48 +271,48 @@ export const PENINSULA_WATERFRONT_SPECS: Array<{ lx: number; lz: number; yaw: nu
 ];
 
 export const NORTH_SHORE_TOWER_SPECS: BuildingSpec[] = [
-  { x: -232, z: -108, w: 18, h: 48, d: 14, style: 'warm-residential', variant: 'stepped-tower' },
-  { x: -200, z: -115, w: 17, h: 54, d: 15, style: 'warm-residential', variant: 'l-wing' },
-  { x: -162, z: -108, w: 18, h: 56, d: 14, style: 'grey-residential', variant: 'twin-crown' },
-  { x: -126, z: -115, w: 17, h: 48, d: 14, style: 'warm-residential', variant: 'slab' },
-  { x: 14, z: -102, w: 18, h: 54, d: 15, style: 'grey-residential', variant: 'stepped-tower' },
-  { x: 86, z: -98, w: 20, h: 64, d: 16, style: 'glass-office', variant: 'twin-crown', rotY: -0.15 },
-  { x: 118, z: -108, w: 19, h: 58, d: 16, style: 'grey-residential', variant: 'l-wing', rotY: -0.25 },
-  { x: 148, z: -122, w: 22, h: 66, d: 16, style: 'glass-office', variant: 'twin-crown', rotY: -0.35 },
-  { x: 176, z: -146, w: 19, h: 56, d: 15, style: 'grey-residential', variant: 'stepped-tower', rotY: -0.42 },
-  { x: 132, z: -138, w: 17, h: 52, d: 14, style: 'warm-residential', variant: 'slab' },
-  { x: 96, z: -134, w: 18, h: 50, d: 14, style: 'grey-residential', variant: 'l-wing' },
+  { x: -232, z: -108, w: 24, h: 48, d: 12, style: 'warm-residential', variant: 'stepped-tower' },
+  { x: -198, z: -116, w: 22, h: 56, d: 13, style: 'warm-residential', variant: 'l-wing' },
+  { x: -160, z: -108, w: 25, h: 58, d: 12, style: 'warm-residential', variant: 'twin-crown' },
+  { x: -124, z: -116, w: 22, h: 46, d: 12, style: 'warm-residential', variant: 'slab' },
+  { x: 14, z: -102, w: 24, h: 54, d: 13, style: 'warm-residential', variant: 'stepped-tower' },
+  { x: 86, z: -98, w: 24, h: 66, d: 15, style: 'glass-office', variant: 'twin-crown', rotY: -0.15 },
+  { x: 118, z: -108, w: 23, h: 58, d: 14, style: 'warm-residential', variant: 'l-wing', rotY: -0.25 },
+  { x: 148, z: -122, w: 26, h: 70, d: 16, style: 'glass-office', variant: 'twin-crown', rotY: -0.35 },
+  { x: 178, z: -146, w: 24, h: 56, d: 13, style: 'warm-residential', variant: 'stepped-tower', rotY: -0.42 },
+  { x: 132, z: -138, w: 22, h: 50, d: 12, style: 'warm-residential', variant: 'slab' },
+  { x: 96, z: -134, w: 22, h: 48, d: 13, style: 'warm-residential', variant: 'l-wing' },
 ];
 
 export const FAR_NORTH_TOWER_SPECS: BuildingSpec[] = [
-  { x: -210, z: -242, w: 18, h: 48, d: 14, style: 'grey-residential', variant: 'slab' },
-  { x: -165, z: -246, w: 19, h: 52, d: 15, style: 'grey-residential', variant: 'stepped-tower' },
-  { x: 46, z: -240, w: 18, h: 54, d: 14, style: 'warm-residential', variant: 'twin-crown' },
-  { x: 94, z: -244, w: 20, h: 58, d: 15, style: 'warm-residential', variant: 'l-wing' },
-  { x: 146, z: -242, w: 18, h: 52, d: 14, style: 'warm-residential', variant: 'stepped-tower' },
+  { x: -210, z: -242, w: 24, h: 46, d: 12, style: 'warm-residential', variant: 'slab' },
+  { x: -165, z: -246, w: 25, h: 54, d: 13, style: 'warm-residential', variant: 'stepped-tower' },
+  { x: 46, z: -240, w: 24, h: 56, d: 12, style: 'warm-residential', variant: 'twin-crown' },
+  { x: 94, z: -244, w: 26, h: 60, d: 13, style: 'warm-residential', variant: 'l-wing' },
+  { x: 146, z: -242, w: 24, h: 50, d: 12, style: 'warm-residential', variant: 'stepped-tower' },
 ];
 
 export function buildSouthResidentialSpecs(): BuildingSpec[] {
   const specs: BuildingSpec[] = [];
   const variants: Array<BuildingSpec['variant']> = ['stepped-tower', 'l-wing', 'twin-crown', 'slab'];
-  const southRowsZ = [142, 178, 214];
+  const southRowsZ = [144, 182, 220];
   for (let rIdx = 0; rIdx < southRowsZ.length; rIdx++) {
     const rz = southRowsZ[rIdx];
-    for (let x = -235; x <= 325; x += 40) {
-      const staggerX = x + (rIdx % 2) * 18;
+    for (let x = -235; x <= 325; x += 44) {
+      const staggerX = x + (rIdx % 2) * 20;
       const hash = Math.abs(x * 13 + rIdx * 29);
-      const height = 58 + (hash % 6) * 5.8;
-      const w = 16.5 + (hash % 3) * 2.2;
-      const d = 13.5 + ((hash >> 2) % 3) * 1.4;
+      const height = 46 + (hash % 7) * 5.2;
+      const w = 21 + (hash % 4) * 2.6;
+      const d = 10.5 + ((hash >> 2) % 3) * 1.4;
       specs.push({
         x: staggerX,
         z: rz + (x % 3) * 3.5,
         w,
         h: height,
         d,
-        style: 'warm-residential',
+        style: hash % 9 === 0 ? 'glass-office' : 'warm-residential',
         variant: variants[(hash + rIdx) % variants.length],
-        rotY: ((hash % 3) - 1) * 0.04,
+        rotY: ((hash % 3) - 1) * 0.05,
       });
     }
   }
@@ -302,6 +329,108 @@ export function getAllUrbanBuildingSpecs(): BuildingSpec[] {
   return ALL_BUILDING_SPECS_CACHE;
 }
 
+export interface CC0CityPlacement {
+  asset: string;
+  x: number;
+  z: number;
+  scale: number;
+  rotY: number;
+  plinthW: number;
+  plinthD: number;
+  tint: string;
+}
+
+export const CC0_CITY_PLACEMENTS: CC0CityPlacement[] = [
+  { asset: 'city/commercial/building-a.glb', x: -176, z: -76, scale: 8.5, rotY: 0.02, plinthW: 18, plinthD: 18, tint: '#f4f7fa' },
+  { asset: 'city/commercial/building-c.glb', x: -72, z: -74, scale: 8.5, rotY: -0.05, plinthW: 18, plinthD: 18, tint: '#e8b8a2' },
+  { asset: 'city/commercial/building-d.glb', x: 18, z: -72, scale: 8.5, rotY: 0.04, plinthW: 18, plinthD: 18, tint: '#dce5ec' },
+  { asset: 'city/commercial/building-e.glb', x: 184, z: -102, scale: 9.2, rotY: -0.32, plinthW: 20, plinthD: 20, tint: '#f5f7fa' },
+  { asset: 'city/commercial/building-g.glb', x: 214, z: -120, scale: 9.0, rotY: -0.45, plinthW: 20, plinthD: 20, tint: '#f7f4ec' },
+  { asset: 'city/commercial/building-skyscraper-a.glb', x: 238, z: -158, scale: 11.5, rotY: -0.25, plinthW: 22, plinthD: 22, tint: '#dde6ef' },
+  { asset: 'city/commercial/building-skyscraper-b.glb', x: 274, z: -162, scale: 11.5, rotY: 0.12, plinthW: 22, plinthD: 22, tint: '#eef3ee' },
+  { asset: 'city/commercial/building-skyscraper-e.glb', x: -274, z: -108, scale: 10.5, rotY: 0.08, plinthW: 20, plinthD: 20, tint: '#dce5ec' },
+  { asset: 'city/suburban/building-type-a.glb', x: -282, z: 146, scale: 6.4, rotY: 0.0, plinthW: 17, plinthD: 17, tint: '#faf7f0' },
+  { asset: 'city/suburban/building-type-b.glb', x: 356, z: 146, scale: 6.4, rotY: -0.15, plinthW: 17, plinthD: 17, tint: '#e8b8a2' },
+  { asset: 'city/suburban/building-type-f.glb', x: 382, z: 150, scale: 6.6, rotY: 0.08, plinthW: 17, plinthD: 17, tint: '#f4f7fa' },
+  { asset: 'city/suburban/building-type-h.glb', x: 368, z: 182, scale: 6.8, rotY: 0.0, plinthW: 18, plinthD: 18, tint: '#dce5ec' },
+];
+
+export type BuildingCollider =
+  | { kind: 'box'; x: number; z: number; hw: number; hd: number; rotY?: number }
+  | { kind: 'circle'; x: number; z: number; r: number };
+
+let cachedColliders: BuildingCollider[] | null = null;
+
+/** 返回全场景全部建筑实体碰撞体（含 2 层裙楼、滨水商业群、半岛圆楼、CC0 建筑、市政中心与凉亭） */
+export function getAllBuildingColliders(): BuildingCollider[] {
+  if (cachedColliders) return cachedColliders;
+  const list: BuildingCollider[] = [];
+
+  for (const b of ALL_BUILDING_SPECS_CACHE) {
+    // 主楼底座含外扩 2 层商业裙楼（w+3.8, d+3.4）
+    list.push({
+      kind: 'box',
+      x: b.x,
+      z: b.z,
+      hw: (b.w + 3.8) * 0.5 + 0.85,
+      hd: (b.d + 3.4) * 0.5 + 0.85,
+      rotY: b.rotY,
+    });
+  }
+
+  for (const wb of WEST_WATERFRONT_SPECS) {
+    const sz = getBridgeZBounds(wb.x).nShore - 16;
+    list.push({ kind: 'box', x: wb.x, z: sz, hw: wb.w * 0.5 + 1.0, hd: wb.d * 0.5 + 1.0, rotY: wb.yaw });
+  }
+
+  for (const pw of PENINSULA_WATERFRONT_SPECS) {
+    list.push({
+      kind: 'box',
+      x: NORTH_PENINSULA_ORIGIN.x + pw.lx,
+      z: NORTH_PENINSULA_ORIGIN.z + pw.lz,
+      hw: pw.w * 0.5 + 1.0,
+      hd: pw.d * 0.5 + 1.0,
+      rotY: pw.yaw,
+    });
+  }
+
+  // 半岛圆弧玻璃塔楼
+  list.push({ kind: 'circle', x: 52, z: -72, r: 14.2 });
+
+  // CC0 城建与别墅资产
+  for (const cp of CC0_CITY_PLACEMENTS) {
+    list.push({
+      kind: 'box',
+      x: cp.x,
+      z: cp.z,
+      hw: cp.plinthW * 0.44 + 0.6,
+      hd: cp.plinthD * 0.44 + 0.6,
+      rotY: cp.rotY,
+    });
+  }
+
+  // 市政服务中心（1.28x 容器：圆厅 + 主塔附楼）
+  list.push({
+    kind: 'circle',
+    x: ADMIN_CENTER_ORIGIN.x - 26 * 1.28,
+    z: ADMIN_CENTER_ORIGIN.z + 12 * 1.28,
+    r: 22.5,
+  });
+  list.push({
+    kind: 'box',
+    x: ADMIN_CENTER_ORIGIN.x + 20 * 1.28,
+    z: ADMIN_CENTER_ORIGIN.z - 6 * 1.28,
+    hw: 28,
+    hd: 22,
+  });
+
+  // 南岸红顶双檐亭
+  list.push({ kind: 'circle', x: PAVILION_POS.x, z: PAVILION_POS.z, r: 3.8 });
+
+  cachedColliders = list;
+  return list;
+}
+
 /** 判定点 (x, z) 是否位于道路、广场、建筑占地或桥头平地（强制平滑 LAND_Y 并剔除立体草） */
 export function isFlatZone(x: number, z: number): boolean {
   // 北侧东西向公路 (z = -148, 宽 16)
@@ -312,8 +441,8 @@ export function isFlatZone(x: number, z: number): boolean {
   for (const bx of BRIDGE_XS) {
     if (Math.abs(x - bx) <= 8.5 && z >= -152 && z <= 108) return true;
   }
-  // 市政服务中心广场台地 (center: -36, -196, 114x76)
-  if (Math.abs(x + 36) <= 62 && Math.abs(z + 196) <= 43) return true;
+  // 市政服务中心广场台地 (center: -36, -196, 146x96)
+  if (Math.abs(x + 36) <= 78 && Math.abs(z + 196) <= 52) return true;
   // 南岸观景圆广场 (78, 74, r=15) 及亭/码头周边
   if (Math.hypot(x - 78, z - 74) <= 17.5) return true;
   if (Math.hypot(x - 71, z - 61.5) <= 6.5) return true;

@@ -14,6 +14,7 @@ export class CinemaDirector {
   private autoCinema = false;
   private followRaft = false;
   private playMode = false;
+  private droneMode = false;
   private cinemaClock = 0;
 
   // 平滑过渡飞行状态
@@ -62,7 +63,7 @@ export class CinemaDirector {
     });
 
     this.onKeyDownBound = (e: KeyboardEvent) => {
-      if (this.playMode) return;
+      if (this.playMode || this.droneMode) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const code = e.code;
       if (
@@ -178,6 +179,17 @@ export class CinemaDirector {
     }
   }
 
+  public setDroneMode(enabled: boolean): void {
+    this.droneMode = enabled;
+    this.pressedKeys.clear();
+    this.controls.enabled = !enabled;
+    if (enabled) {
+      this.autoCinema = false;
+      this.followRaft = false;
+      this.flyActive = false;
+    }
+  }
+
   public isPlayMode(): boolean {
     return this.playMode;
   }
@@ -187,6 +199,9 @@ export class CinemaDirector {
   }
 
   public update(dt: number, longhuScene: LonghuWorldModule): void {
+    if (this.droneMode) {
+      return;
+    }
     // WASD / 方向键 + Q/E 自由漫游飞行（仅在非游玩模式下接管）
     if (!this.playMode && this.pressedKeys.size > 0) {
       this.camera.getWorldDirection(this.moveForward);

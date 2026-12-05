@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { BRIDGE_XS, LAND_Y, getBridgeDeckY } from './layout';
+import { BRIDGE_XS, ROAD_Y, getContinuousBridgeRoadY } from './layout';
 import { toonMat } from './toon';
 
 export interface TrafficTrack {
@@ -16,7 +16,7 @@ export interface TrafficHandle {
   update: (elapsed: number, nightFactor: number) => void;
 }
 
-/** 糖果色圆角玩具感城市车流（严格双黄线两侧分道行驶，桥梁自动贴合拱面高度） */
+/** 糖果色圆角玩具感城市车流（4 座跨湖桥全线畅通，沿连续引桥+拱面丝滑爬坡，绝不穿进桥底） */
 export function createZeldaTraffic(): TrafficHandle {
   const group = new THREE.Group();
 
@@ -31,34 +31,34 @@ export function createZeldaTraffic(): TrafficHandle {
   const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.22, 10);
   wheelGeo.rotateZ(Math.PI * 0.5);
 
-  const bridgeTracks: TrafficTrack[] = BRIDGE_XS.slice(1).flatMap((bx) => [
+  const bridgeTracks: TrafficTrack[] = BRIDGE_XS.flatMap((bx) => [
     {
-      start: new THREE.Vector3(bx - 2.3, LAND_Y + 0.1, -58),
-      end: new THREE.Vector3(bx - 2.3, LAND_Y + 0.1, 58),
-      count: 3,
-      speed: 8.4,
-      getY: (_x, z) => getBridgeDeckY(bx, z) + 0.04,
+      start: new THREE.Vector3(bx - 2.35, ROAD_Y + 0.03, -142),
+      end: new THREE.Vector3(bx - 2.35, ROAD_Y + 0.03, 96),
+      count: 4,
+      speed: 10.2,
+      getY: (_x, z) => getContinuousBridgeRoadY(bx, z) + 0.03,
     },
     {
-      start: new THREE.Vector3(bx + 2.3, LAND_Y + 0.1, 58),
-      end: new THREE.Vector3(bx + 2.3, LAND_Y + 0.1, -58),
-      count: 3,
-      speed: 8.2,
-      getY: (_x, z) => getBridgeDeckY(bx, z) + 0.04,
+      start: new THREE.Vector3(bx + 2.35, ROAD_Y + 0.03, 96),
+      end: new THREE.Vector3(bx + 2.35, ROAD_Y + 0.03, -142),
+      count: 4,
+      speed: 9.8,
+      getY: (_x, z) => getContinuousBridgeRoadY(bx, z) + 0.03,
     },
   ]);
 
   const tracks: TrafficTrack[] = [
     // 北幅双向车道（双黄线 z = 102）
-    { start: new THREE.Vector3(380, LAND_Y + 0.06, 99.45), end: new THREE.Vector3(-340, LAND_Y + 0.06, 99.45), count: 10, speed: 14.5 },
-    { start: new THREE.Vector3(-340, LAND_Y + 0.06, 104.55), end: new THREE.Vector3(380, LAND_Y + 0.06, 104.55), count: 8, speed: 13.0 },
+    { start: new THREE.Vector3(380, ROAD_Y + 0.03, 99.45), end: new THREE.Vector3(-340, ROAD_Y + 0.03, 99.45), count: 10, speed: 14.5 },
+    { start: new THREE.Vector3(-340, ROAD_Y + 0.03, 104.55), end: new THREE.Vector3(380, ROAD_Y + 0.03, 104.55), count: 8, speed: 13.0 },
     // 南幅双向车道（双黄线 z = 118）
-    { start: new THREE.Vector3(380, LAND_Y + 0.06, 115.45), end: new THREE.Vector3(-340, LAND_Y + 0.06, 115.45), count: 8, speed: 13.5 },
-    { start: new THREE.Vector3(-340, LAND_Y + 0.06, 120.55), end: new THREE.Vector3(380, LAND_Y + 0.06, 120.55), count: 10, speed: 14.0 },
+    { start: new THREE.Vector3(380, ROAD_Y + 0.03, 115.45), end: new THREE.Vector3(-340, ROAD_Y + 0.03, 115.45), count: 8, speed: 13.5 },
+    { start: new THREE.Vector3(-340, ROAD_Y + 0.03, 120.55), end: new THREE.Vector3(380, ROAD_Y + 0.03, 120.55), count: 10, speed: 14.0 },
     ...bridgeTracks,
   ];
 
-  const bodyMats = bodyColors.map((hex) => toonMat({ color: hex, rim: 0.9, roofMask: false }));
+  const bodyMats = bodyColors.map((hex) => toonMat({ color: hex, rim: 0.75, roofMask: false }));
 
   interface CarItem {
     mesh: THREE.Group;
@@ -106,6 +106,7 @@ export function createZeldaTraffic(): TrafficHandle {
       car.add(headL, headR, tailL, tailR);
       car.rotation.order = 'YXZ';
       car.rotation.y = angle;
+      car.traverse((o) => o.layers.set(1));
       group.add(car);
 
       cars.push({
@@ -131,7 +132,7 @@ export function createZeldaTraffic(): TrafficHandle {
         if (item.track.getY) {
           const y0 = item.track.getY(item.mesh.position.x, item.mesh.position.z);
           item.mesh.position.y = y0;
-          const tNext = Math.min(1, t + 1.5 / Math.max(1, len));
+          const tNext = Math.min(1, t + 1.8 / Math.max(1, len));
           tmpNext.lerpVectors(item.track.start, item.track.end, tNext);
           const y1 = item.track.getY(tmpNext.x, tmpNext.z);
           const dist = Math.hypot(tmpNext.x - item.mesh.position.x, tmpNext.z - item.mesh.position.z);

@@ -81,14 +81,14 @@ const ToonCompositeShader = {
         vec3 gyN = -nTL - 2.0 * nT - nTR + nBL + 2.0 * nB + nBR;
         float normalEdge = sqrt(dot(gxN, gxN) + dot(gyN, gyN));
 
-        float edgeD = smoothstep(0.60, 1.40, depthEdge);
-        float edgeN = smoothstep(0.35, 0.80, normalEdge);
-        float distFade = 1.0 - smoothstep(200.0, 700.0, dC);
+        float edgeD = smoothstep(0.95, 2.00, depthEdge);
+        float edgeN = smoothstep(0.62, 1.15, normalEdge);
+        float distFade = 1.0 - smoothstep(140.0, 420.0, dC);
         float edge = max(edgeD, edgeN) * distFade;
 
-        // 彩色柔和卡通描边（非纯黑死线）
-        vec3 lineCol = col * 0.38 + vec3(0.03, 0.05, 0.10);
-        col = mix(col, lineCol, edge * 0.85);
+        // 极轻柔蓝灰线描（绝不产生生硬黑边）
+        vec3 lineCol = col * 0.64 + vec3(0.08, 0.11, 0.20);
+        col = mix(col, lineCol, edge * 0.24);
       }
 
       // 塞尔达动漫调色：饱和度提升 + 高光暖化 + 柔和边缘暗角

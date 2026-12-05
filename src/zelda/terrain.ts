@@ -5,7 +5,9 @@ import {
   DOCK_ROT_Y,
   LAND_Y,
   PLAZA_POS,
+  ROAD_Y,
   getBridgeDeckY,
+  getBridgeZBounds,
   getShoreSignedDistance,
   isFlatZone,
   northShoreZ,
@@ -73,33 +75,8 @@ export function getGroundHeight(x: number, z: number): number {
 const COS_DOCK = Math.cos(DOCK_ROT_Y);
 const SIN_DOCK = Math.sin(DOCK_ROT_Y);
 
-/** 判断坐标是否位于拱桥、南岸码头或湖心岛登岛栈桥等可通行人工结构上 */
-export function isOnWalkableStructure(x: number, z: number): boolean {
-  for (const bx of BRIDGE_XS) {
-    if (Math.abs(x - bx) <= 5.4 && z >= northShoreZ(bx) - 3.5 && z <= southShoreZ(bx) + 3.5) {
-      return true;
-    }
-  }
-  const dx = x - DOCK_POS.x;
-  const dz = z - DOCK_POS.z;
-  const lx = dx * COS_DOCK - dz * SIN_DOCK;
-  const lz = dx * SIN_DOCK + dz * COS_DOCK;
-  if ((Math.abs(lx) <= 2.4 && lz >= -2.5 && lz <= 11.8) || (Math.abs(lx) <= 13.4 && lz >= -6.6 && lz <= -1.8)) {
-    return true;
-  }
-  if (x >= 240 && x <= 255 && z >= -38.5 && z <= -33.5) {
-    return true;
-  }
-  return false;
-}
-
-/** 获取小人/物体可站立通行高度（兼容跨湖拱桥桥面、南岸码头、湖心岛登岛栈桥与自然地形） */
-export function getWalkableHeight(x: number, z: number): number {
-  for (const bx of BRIDGE_XS) {
-    if (Math.abs(x - bx) <= 5.4 && z >= northShoreZ(bx) - 3.5 && z <= southShoreZ(bx) + 3.5) {
-      return getBridgeDeckY(bx, z);
-    }
-  }
+/** 获取南岸码头或湖心岛登岛栈桥表面高度（不在码头/栈桥上返回 null） */
+export function getDockHeight(x: number, z: number): number | null {
   const dx = x - DOCK_POS.x;
   const dz = z - DOCK_POS.z;
   const lx = dx * COS_DOCK - dz * SIN_DOCK;
@@ -110,6 +87,45 @@ export function getWalkableHeight(x: number, z: number): number {
   if (x >= 240 && x <= 255 && z >= -38.5 && z <= -33.5) {
     return 0.96;
   }
+  return null;
+}
+
+/** 获取跨湖拱桥桥面及引桥连续高度（未在桥面投影范围内返回 null） */
+export function getBridgeSurfaceY(x: number, z: number): number | null {
+  for (const bx of BRIDGE_XS) {
+    if (Math.abs(x - bx) <= 5.6) {
+      const { zMin, zMax } = getBridgeZBounds(bx);
+      if (z >= zMin && z <= zMax) {
+        return getBridgeDeckY(bx, z);
+      }
+    }
+  }
+  return null;
+}
+
+/** 判断坐标是否位于拱桥、南岸码头或湖心岛登岛栈桥等可通行人工结构上 */
+export function isOnWalkableStructure(x: number, z: number): boolean {
+  return getBridgeSurfaceY(x, z) !== null || getDockHeight(x, z) !== null;
+}
+
+export interface WalkableHeightOptions {
+  allowBridge?: boolean;
+  currentY?: number;
+}
+
+/** 获取小人/物体可站立通行高度（严格区分水上游泳与桥面行走，防止从桥洞游过时被吸上桥面） */
+export function getWalkableHeight(x: number, z: number, options: WalkableHeightOptions = {}): number {
+  const allowBridge = options.allowBridge ?? true;
+  if (allowBridge) {
+    const bridgeY = getBridgeSurfaceY(x, z);
+    if (bridgeY !== null) {
+      if (options.currentY === undefined || Math.abs(bridgeY - options.currentY) <= 2.4) {
+        return bridgeY;
+      }
+    }
+  }
+  const dockY = getDockHeight(x, z);
+  if (dockY !== null) return dockY;
   return getGroundHeight(x, z);
 }
 
@@ -270,8 +286,11 @@ export function createZeldaTerrain(): TerrainHandle {
     roofMask: false,
     snow: true,
     seasonLand: true,
+    meadow: true,
+    cloudShadow: true,
   });
   const terrainMesh = new THREE.Mesh(geo, terrainMat);
+  terrainMesh.layers.set(1);
   terrainMesh.receiveShadow = true;
   group.add(terrainMesh);
 
@@ -298,7 +317,7 @@ export function createZeldaTerrain(): TerrainHandle {
   plazaMat.polygonOffsetFactor = -1;
   plazaMat.polygonOffsetUnits = -1;
 
-  const roadY = LAND_Y + 0.035;
+  const roadY = ROAD_Y;
 
   // 北侧东西向公路 (z = -148)
   const northRoad = new THREE.Mesh(new THREE.PlaneGeometry(16, 920), roadMat);
@@ -309,13 +328,13 @@ export function createZeldaTerrain(): TerrainHandle {
   group.add(northRoad);
 
   // 南侧双向主干道（北幅 z=102，南幅 z=118）+ 中央绿化带（z=110）
-  const roadWestbound = new THREE.Mesh(new THREE.PlaneGeometry(10.5, 840), roadMat);
+  const roadWestbound = new THREE.Mesh(new THREE.PlaneGeometry(10.6, 840), roadMat);
   roadWestbound.rotation.x = -Math.PI / 2;
   roadWestbound.rotation.z = Math.PI / 2;
   roadWestbound.position.set(35, roadY, 102);
   roadWestbound.receiveShadow = true;
 
-  const roadEastbound = new THREE.Mesh(new THREE.PlaneGeometry(10.5, 840), roadMat);
+  const roadEastbound = new THREE.Mesh(new THREE.PlaneGeometry(10.6, 840), roadMat);
   roadEastbound.rotation.x = -Math.PI / 2;
   roadEastbound.rotation.z = Math.PI / 2;
   roadEastbound.position.set(35, roadY, 118);
@@ -327,27 +346,30 @@ export function createZeldaTerrain(): TerrainHandle {
   roadMedian.receiveShadow = true;
   group.add(roadWestbound, roadEastbound, roadMedian);
 
-  // 4 座跨湖桥南北引桥
+  // 4 座跨湖桥南北地面引道（精确对接桥面引桥起止点 zMax/zMin，零落差无缝衔接）
   for (const bx of BRIDGE_XS) {
-    const sZ = southShoreZ(bx);
-    const sLen = Math.max(8, 102 - sZ);
-    const southLink = new THREE.Mesh(new THREE.PlaneGeometry(11.0, sLen), roadMat);
-    southLink.rotation.x = -Math.PI / 2;
-    southLink.position.set(bx, roadY + 0.01, sZ + sLen * 0.5);
-    southLink.receiveShadow = true;
-
-    const nZ = northShoreZ(bx);
-    const nLen = Math.max(10, Math.abs(-148 - nZ));
-    const northLink = new THREE.Mesh(new THREE.PlaneGeometry(11.0, nLen), roadMat);
-    northLink.rotation.x = -Math.PI / 2;
-    northLink.position.set(bx, roadY, nZ - nLen * 0.5);
-    northLink.receiveShadow = true;
-    group.add(southLink, northLink);
+    const { zMin, zMax } = getBridgeZBounds(bx);
+    if (102 > zMax) {
+      const sLen = 102 - zMax + 0.8;
+      const southLink = new THREE.Mesh(new THREE.PlaneGeometry(10.6, sLen), roadMat);
+      southLink.rotation.x = -Math.PI / 2;
+      southLink.position.set(bx, roadY + 0.004, zMax - 0.4 + sLen * 0.5);
+      southLink.receiveShadow = true;
+      group.add(southLink);
+    }
+    if (zMin > -148) {
+      const nLen = zMin - (-148) + 0.8;
+      const northLink = new THREE.Mesh(new THREE.PlaneGeometry(10.6, nLen), roadMat);
+      northLink.rotation.x = -Math.PI / 2;
+      northLink.position.set(bx, roadY + 0.004, -148 + nLen * 0.5 - 0.4);
+      northLink.receiveShadow = true;
+      group.add(northLink);
+    }
   }
 
-  // 市政服务中心广场台地
-  const adminPlaza = new THREE.Mesh(new THREE.BoxGeometry(114, 0.26, 76), plazaMat);
-  adminPlaza.position.set(-36, LAND_Y + 0.13, -196);
+  // 市政服务中心广场台地（放大至 146x96 以衬托北岸宏伟政务大厅）
+  const adminPlaza = new THREE.Mesh(new THREE.BoxGeometry(146, 0.28, 96), plazaMat);
+  adminPlaza.position.set(-36, LAND_Y + 0.14, -196);
   adminPlaza.receiveShadow = true;
   group.add(adminPlaza);
 

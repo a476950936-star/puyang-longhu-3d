@@ -197,10 +197,10 @@ export class LandscapeVideoRecorder {
     const sy = outH / vh;
     const s = Math.min(sx, sy);
 
-    // 2. 若未主动隐藏 UI，则按实时 DOM 坐标与高亮状态精准叠加左上角标题与底部胶囊栏
+    // 2. 若未主动隐藏 UI，则按实时 DOM 坐标与高亮状态精准叠加左上角标题与右侧悬浮操控栏
     if (!document.body.classList.contains('ui-hidden')) {
       this.drawBrandHeader(ctx, sx, sy, s);
-      this.drawBottomCapsule(ctx, sx, sy, s);
+      this.drawRightDock(ctx, sx, sy, s);
     }
 
     // 3. 绘制实时鼠标点击涟漪与光标指针（让观众直观看到操作了哪些按钮/位置）
@@ -242,8 +242,8 @@ export class LandscapeVideoRecorder {
     ctx.restore();
   }
 
-  private drawBottomCapsule(ctx: CanvasRenderingContext2D, sx: number, sy: number, s: number): void {
-    const bar = document.querySelector<HTMLElement>('#bottom-capsule .capsule-bar');
+  private drawRightDock(ctx: CanvasRenderingContext2D, sx: number, sy: number, s: number): void {
+    const bar = document.querySelector<HTMLElement>('#right-dock .right-dock-panel');
     if (!bar) return;
     const barRect = bar.getBoundingClientRect();
     if (barRect.width <= 0 || barRect.height <= 0) return;
@@ -255,11 +255,11 @@ export class LandscapeVideoRecorder {
 
     ctx.save();
 
-    // 底部毛玻璃胶囊底座
+    // 右侧毛玻璃竖向面板底座
     ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
     ctx.shadowBlur = 24 * s;
     ctx.shadowOffsetY = 8 * s;
-    fillRoundRect(ctx, bx, by, bw, bh, bh * 0.5);
+    fillRoundRect(ctx, bx, by, bw, bh, 18 * s);
     ctx.fillStyle = 'rgba(13, 19, 30, 0.78)';
     ctx.fill();
 
@@ -269,12 +269,12 @@ export class LandscapeVideoRecorder {
     ctx.stroke();
 
     // 分隔线
-    const dividers = bar.querySelectorAll<HTMLElement>('.capsule-divider');
+    const dividers = bar.querySelectorAll<HTMLElement>('.dock-divider');
     for (const div of dividers) {
       const dr = div.getBoundingClientRect();
       if (dr.width <= 0 || dr.height <= 0) continue;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
-      ctx.fillRect(dr.left * sx, dr.top * sy, Math.max(1, dr.width * sx), dr.height * sy);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.fillRect(dr.left * sx, dr.top * sy, Math.max(1, dr.width * sx), Math.max(1, dr.height * sy));
     }
 
     // 所有可见按钮（视角、运镜、播放、画质、景深、雨景、音乐、隐UI、停止录屏）

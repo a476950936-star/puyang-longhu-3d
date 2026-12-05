@@ -17,8 +17,17 @@ export interface TimeOfDayState {
   recommendedExposure: number;
 }
 
+interface DriftCloudItem {
+  mesh: THREE.Mesh;
+  baseX: number;
+  baseY: number;
+  baseZ: number;
+  speedX: number;
+  phase: number;
+}
+
 /**
- * 塞尔达开放世界天空、3D 卡通积云团、日月星野与昼夜空气透视系统
+ * 宫崎骏夏日湛蓝晴空、蓬松立体白云团、日月星野与高通透昼夜大气系统
  */
 export class TimeOfDaySystem {
   public readonly skyDome: THREE.Mesh;
@@ -29,22 +38,50 @@ export class TimeOfDaySystem {
   public readonly fog: THREE.FogExp2;
   public readonly starField: THREE.Points;
 
-  private readonly cloudLightMat: THREE.MeshToonMaterial;
-  private readonly cloudColor = new THREE.Color('#ffffff');
+  private readonly cloudShaderMat: THREE.ShaderMaterial;
+  private readonly driftClouds: DriftCloudItem[] = [];
+  private readonly starUniforms = {
+    uTime: { value: 0 },
+    uOpacity: { value: 0 },
+    uPixelRatio: { value: 1 },
+  };
+  private readonly starShaderMat: THREE.ShaderMaterial;
+  private readonly meteorMesh: THREE.Mesh;
+  private readonly meteorMat: THREE.ShaderMaterial;
+  private readonly meteorUniforms = {
+    uProgress: { value: 0 },
+  };
+  private readonly meteorStart = new THREE.Vector3();
+  private readonly meteorEnd = new THREE.Vector3();
+  private meteorCooldown = 2.2;
+  private meteorActive = false;
+  private meteorElapsed = 0;
+  private meteorSide = 1;
+  private lastElapsedSec = -1;
+  private readonly tmpCamFwd = new THREE.Vector3();
+  private readonly tmpCamRight = new THREE.Vector3();
+  private readonly tmpCamUp = new THREE.Vector3();
+  private readonly tmpHead = new THREE.Vector3();
+  private readonly tmpTail = new THREE.Vector3();
+  private readonly tmpMid = new THREE.Vector3();
+  private readonly tmpAxisX = new THREE.Vector3();
+  private readonly tmpAxisY = new THREE.Vector3();
+  private readonly tmpAxisZ = new THREE.Vector3();
+  private readonly tmpBasisMat = new THREE.Matrix4();
 
   private fogDensityScale = 1.0;
   private rainFactor = 0.0;
   private shadowSpan = 270;
   private currentShadowSize: ShadowResolution = 2048;
 
-  private readonly seasonFogTint = new THREE.Color('#bcdff5');
+  private readonly seasonFogTint = new THREE.Color('#a6dcff');
   private seasonFogMix = 0.0;
   private seasonSkyWarmth = 0.0;
   private seasonWinter = 0.0;
 
   private readonly domeUniforms = {
     uTime: { value: 0 },
-    uSunDir: { value: new THREE.Vector3(-0.7, 0.35, 0.6).normalize() },
+    uSunDir: { value: new THREE.Vector3(-0.35, 0.65, 0.68).normalize() },
     uNightFactor: { value: 0 },
     uSunsetFactor: { value: 0 },
     uRainFactor: { value: 0 },
@@ -52,50 +89,51 @@ export class TimeOfDaySystem {
     uWinterFactor: { value: 0 },
   };
 
+  private readonly cloudUniforms = {
+    uSunDir: { value: new THREE.Vector3(-0.35, 0.65, 0.68).normalize() },
+    uNightFactor: { value: 0 },
+    uSunsetFactor: { value: 0 },
+    uRainFactor: { value: 0 },
+  };
+
   private readonly state: TimeOfDayState = {
-    hours: 16.5,
-    sunDirection: new THREE.Vector3(-0.76, 0.26, 0.59).normalize(),
-    sunColor: new THREE.Color('#fff0d2'),
-    skyTintColor: new THREE.Color('#7fc6f5'),
-    fogColor: new THREE.Color('#bcdff5'),
-    fogDensity: 0.00085,
+    hours: 10.0,
+    sunDirection: new THREE.Vector3(0.32, 0.62, 0.71).normalize(),
+    sunColor: new THREE.Color('#fff5e0'),
+    skyTintColor: new THREE.Color('#6ec0ff'),
+    fogColor: new THREE.Color('#a6dcff'),
+    fogDensity: 0.00038,
     nightFactor: 0,
-    sunsetFactor: 0.4,
-    sunElevationDeg: 15,
+    sunsetFactor: 0,
+    sunElevationDeg: 38,
     recommendedExposure: 1.0,
   };
 
-  constructor(_renderer: THREE.WebGLRenderer, private readonly scene: THREE.Scene) {
+  constructor(private readonly renderer: THREE.WebGLRenderer, private readonly scene: THREE.Scene) {
     this.scene.environment = null;
 
     this.skyDome = this.createSkyDome();
     this.skyDome.layers.set(1);
     this.scene.add(this.skyDome);
 
-    const cloudGrad = new THREE.DataTexture(new Uint8Array([178, 255]), 2, 1, THREE.RedFormat);
-    cloudGrad.minFilter = THREE.NearestFilter;
-    cloudGrad.magFilter = THREE.NearestFilter;
-    cloudGrad.generateMipmaps = false;
-    cloudGrad.needsUpdate = true;
-
-    this.cloudLightMat = new THREE.MeshToonMaterial({
-      color: '#ffffff',
-      gradientMap: cloudGrad,
-      emissive: new THREE.Color('#d8e6f8'),
-      emissiveIntensity: 0.22,
-      transparent: true,
-      opacity: 0.96,
-      fog: false,
-    });
+    this.cloudShaderMat = this.createCloudShaderMaterial();
     this.cloudRing = this.createCartoonClouds();
     this.scene.add(this.cloudRing);
 
-    this.starField = this.createStarField();
+    const stars = this.createStarField();
+    this.starField = stars.points;
+    this.starShaderMat = stars.mat;
     this.starField.layers.set(1);
     this.scene.add(this.starField);
 
+    const meteor = this.createMeteorStreak();
+    this.meteorMesh = meteor.mesh;
+    this.meteorMat = meteor.mat;
+    this.meteorMesh.layers.set(1);
+    this.scene.add(this.meteorMesh);
+
     // 主太阳平行光（斜向清晰阴影）
-    this.sunLight = new THREE.DirectionalLight('#fff4dc', 2.4);
+    this.sunLight = new THREE.DirectionalLight('#fff5e0', 2.45);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.setShadowCoverage(270, 15, -10);
@@ -112,15 +150,15 @@ export class TimeOfDaySystem {
     this.moonLight.position.set(-140, 150, 110);
     this.scene.add(this.moonLight);
 
-    // 半球天光（带清透冷青影调）
-    this.hemiLight = new THREE.HemisphereLight('#9fd0ff', '#6f8a4f', 0.88);
+    // 半球天光（带清透蓝天暖地补光）
+    this.hemiLight = new THREE.HemisphereLight('#88ccff', '#6a8e4c', 0.92);
     this.scene.add(this.hemiLight);
 
-    this.fog = new THREE.FogExp2('#bcdff5', 0.00085);
+    this.fog = new THREE.FogExp2('#a6dcff', 0.00038);
     this.scene.fog = this.fog;
     this.scene.background = this.fog.color.clone();
 
-    this.update(16.5, true);
+    this.update(10.0, true);
   }
 
   private createSkyDome(): THREE.Mesh {
@@ -170,47 +208,46 @@ export class TimeOfDaySystem {
           vec3 sunDir = normalize(uSunDir);
           float sunDot = max(dot(dir, sunDir), 0.0);
 
-          // 1. 高饱和海拉鲁青蓝晴空
-          vec3 dayZenith = vec3(0.184, 0.561, 0.910);   // #2f8fe8
-          vec3 dayMid = vec3(0.37, 0.75, 0.96);
-          vec3 dayHorizon = vec3(0.749, 0.902, 0.984);  // #bfe6fb
-          vec3 daySky = mix(dayHorizon, mix(dayMid, dayZenith, smoothstep(0.14, 0.72, h)), smoothstep(0.0, 0.25, h));
+          // 1. 宫崎骏夏日高通透湛蓝渐变晴空
+          vec3 dayZenith  = vec3(0.118, 0.435, 0.910); // #1E6FE8 深钴蓝
+          vec3 dayMid     = vec3(0.302, 0.659, 0.961); // #4DA8F5 清澈天蓝
+          vec3 dayHorizon = vec3(0.710, 0.910, 0.996); // #B5E8FE 微淡天青
+          vec3 daySky = mix(dayHorizon, mix(dayMid, dayZenith, smoothstep(0.10, 0.62, h)), smoothstep(0.0, 0.22, h));
 
           // 2. 暖琥珀桃粉黄昏晚霞
-          vec3 sunsetZenith = vec3(0.20, 0.36, 0.66);
-          vec3 sunsetMid = vec3(0.88, 0.54, 0.44);
-          vec3 sunsetHorizon = vec3(0.99, 0.68, 0.42);
-          vec3 sunsetSky = mix(sunsetHorizon, mix(sunsetMid, sunsetZenith, smoothstep(0.14, 0.68, h)), smoothstep(0.0, 0.26, h));
-          sunsetSky += vec3(1.0, 0.62, 0.32) * pow(sunDot, 10.0) * 0.38;
+          vec3 sunsetZenith = vec3(0.18, 0.36, 0.68);
+          vec3 sunsetMid = vec3(0.90, 0.56, 0.44);
+          vec3 sunsetHorizon = vec3(0.99, 0.70, 0.45);
+          vec3 sunsetSky = mix(sunsetHorizon, mix(sunsetMid, sunsetZenith, smoothstep(0.12, 0.66, h)), smoothstep(0.0, 0.24, h));
+          sunsetSky += vec3(1.0, 0.62, 0.32) * pow(sunDot, 10.0) * 0.36;
 
-          // 3. 通透宝石蓝调夜空
-          vec3 nightZenith = vec3(0.059, 0.129, 0.278);  // #0f2147
-          vec3 nightMid = vec3(0.11, 0.22, 0.44);
-          vec3 nightHorizon = vec3(0.169, 0.310, 0.525); // #2b4f86
-          vec3 nightSky = mix(nightHorizon, mix(nightMid, nightZenith, smoothstep(0.18, 0.72, h)), smoothstep(0.0, 0.24, h));
+          // 3. 通透深邃宝石蓝调夜空（兼顾低空繁星与银河层次）
+          vec3 nightZenith = vec3(0.038, 0.088, 0.215);
+          vec3 nightMid = vec3(0.068, 0.148, 0.325);
+          vec3 nightHorizon = vec3(0.115, 0.225, 0.425);
+          vec3 nightSky = mix(nightHorizon, mix(nightMid, nightZenith, smoothstep(0.14, 0.68, h)), smoothstep(0.0, 0.22, h));
 
-          vec3 col = mix(daySky, sunsetSky, uSunsetFactor * 0.92);
-          // 四季微调（秋染暖金地平、冬呈冷冽冰蓝）
-          vec3 autumnHor = vec3(0.95, 0.84, 0.68);
-          vec3 winterHor = vec3(0.84, 0.92, 0.99);
-          float hBand = 1.0 - smoothstep(0.0, 0.36, h);
-          col = mix(col, autumnHor, max(0.0, uSkyWarmth) * hBand * (1.0 - uNightFactor) * 0.45);
-          col = mix(col, winterHor, uWinterFactor * hBand * (1.0 - uNightFactor) * 0.45);
+          vec3 col = mix(daySky, sunsetSky, uSunsetFactor * 0.90);
+          vec3 autumnHor = vec3(0.94, 0.85, 0.70);
+          vec3 winterHor = vec3(0.82, 0.92, 0.99);
+          float hBand = 1.0 - smoothstep(0.0, 0.30, h);
+          col = mix(col, autumnHor, max(0.0, uSkyWarmth) * hBand * (1.0 - uNightFactor) * 0.36);
+          col = mix(col, winterHor, uWinterFactor * hBand * (1.0 - uNightFactor) * 0.36);
           col = mix(col, nightSky, uNightFactor);
 
-          // 极淡高空手绘卷云纹（主云体由 3D 卡通积云团担当）
-          if (dir.y > 0.08) {
-            vec2 cuv = dir.xz / (dir.y + 0.35) * 1.4 + vec2(uTime * 0.004, 0.0);
-            float wisp = smoothstep(0.56, 0.74, noise(cuv) * 0.65 + noise(cuv * 2.3) * 0.35);
-            float fade = smoothstep(0.08, 0.28, dir.y);
-            vec3 wispCol = mix(vec3(0.96, 0.98, 1.0), vec3(1.0, 0.80, 0.64), uSunsetFactor);
+          // 轻薄丝絮高云纹（主视觉由蓬松 3D 大白云承担）
+          if (dir.y > 0.10) {
+            vec2 cuv = dir.xz / (dir.y + 0.38) * 1.35 + vec2(uTime * 0.004, 0.0);
+            float wisp = smoothstep(0.60, 0.78, noise(cuv) * 0.65 + noise(cuv * 2.3) * 0.35);
+            float fade = smoothstep(0.10, 0.30, dir.y);
+            vec3 wispCol = mix(vec3(0.98, 0.99, 1.0), vec3(1.0, 0.82, 0.66), uSunsetFactor);
             wispCol = mix(wispCol, vec3(0.24, 0.38, 0.60), uNightFactor);
-            col = mix(col, wispCol, wisp * fade * mix(0.28, 0.14, uNightFactor));
+            col = mix(col, wispCol, wisp * fade * mix(0.22, 0.12, uNightFactor));
           }
 
           // 太阳圆盘 + 柔光晕
           float sunDisc = smoothstep(0.9978, 0.9990, sunDot);
-          float sunHalo = pow(sunDot, 22.0) * 0.22;
+          float sunHalo = pow(sunDot, 22.0) * 0.20;
           vec3 sunGlowCol = mix(vec3(1.0, 0.97, 0.86), vec3(1.0, 0.68, 0.35), uSunsetFactor);
           col += sunGlowCol * (sunDisc * 0.95 + sunHalo) * (1.0 - uNightFactor) * (1.0 - uRainFactor * 0.85);
 
@@ -222,9 +259,9 @@ export class TimeOfDaySystem {
           col += vec3(0.84, 0.92, 1.0) * (moonDisc * 0.9 + moonHalo) * uNightFactor * (1.0 - uRainFactor * 0.7);
 
           if (uRainFactor > 0.01) {
-            vec3 rainDay = mix(vec3(0.48, 0.56, 0.65), vec3(0.30, 0.38, 0.48), pow(h, 0.6));
+            vec3 rainDay = mix(vec3(0.50, 0.58, 0.68), vec3(0.32, 0.40, 0.52), pow(h, 0.6));
             vec3 rainNight = vec3(0.10, 0.16, 0.27);
-            col = mix(col, mix(rainDay, rainNight, uNightFactor), uRainFactor * 0.82);
+            col = mix(col, mix(rainDay, rainNight, uNightFactor), uRainFactor * 0.80);
           }
 
           gl_FragColor = vec4(col, 1.0);
@@ -236,67 +273,372 @@ export class TimeOfDaySystem {
     return mesh;
   }
 
-  /** 创建 14 团巨大蓬松的 3D 卡通积云（非噪点贴图云） */
+  /** 宫崎骏积云着色器：受光面雪白微暖 + 底部柔和浅天蓝阴影 */
+  private createCloudShaderMaterial(): THREE.ShaderMaterial {
+    return new THREE.ShaderMaterial({
+      uniforms: this.cloudUniforms,
+      transparent: true,
+      depthWrite: true,
+      fog: false,
+      vertexShader: /* glsl */ `
+        varying vec3 vWorldNormal;
+        varying float vLocalY;
+        void main() {
+          vWorldNormal = normalize(mat3(modelMatrix) * normal);
+          vLocalY = position.y;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uSunDir;
+        uniform float uNightFactor;
+        uniform float uSunsetFactor;
+        uniform float uRainFactor;
+        varying vec3 vWorldNormal;
+        varying float vLocalY;
+
+        void main() {
+          vec3 n = normalize(vWorldNormal);
+          vec3 l = normalize(uSunDir);
+          float ndl = dot(n, l) * 0.5 + 0.5;
+          float upMask = smoothstep(-0.35, 0.55, n.y);
+          float lit = smoothstep(0.28, 0.76, ndl * 0.62 + upMask * 0.38);
+
+          vec3 dayLit = vec3(1.00, 0.992, 0.975);     // 雪白微暖受光面
+          vec3 dayShadow = vec3(0.60, 0.76, 0.95);     // 柔和浅天蓝云底阴影
+
+          vec3 sunsetLit = vec3(1.00, 0.86, 0.72);
+          vec3 sunsetShadow = vec3(0.62, 0.52, 0.70);
+
+          vec3 nightLit = vec3(0.28, 0.42, 0.68);
+          vec3 nightShadow = vec3(0.14, 0.23, 0.42);
+
+          vec3 litCol = mix(dayLit, sunsetLit, uSunsetFactor * 0.85);
+          vec3 shadCol = mix(dayShadow, sunsetShadow, uSunsetFactor * 0.85);
+          litCol = mix(litCol, nightLit, uNightFactor);
+          shadCol = mix(shadCol, nightShadow, uNightFactor);
+
+          vec3 col = mix(shadCol, litCol, lit);
+          if (uRainFactor > 0.01) {
+            vec3 rainCol = mix(vec3(0.56, 0.64, 0.74), vec3(0.74, 0.80, 0.88), lit);
+            col = mix(col, rainCol, uRainFactor * 0.65);
+          }
+
+          float alpha = mix(0.97, 0.42, uNightFactor);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+  }
+
+  /** 生成扁平云底 + 饱满鼓包顶部的宫崎骏体积立体大白云 */
+  private buildCumulusGeometry(seed: number, puffCount: number, scaleMult = 1.0): THREE.BufferGeometry {
+    const puffs: THREE.BufferGeometry[] = [];
+    for (let p = 0; p < puffCount; p++) {
+      const g = new THREE.IcosahedronGeometry(1.0, 2);
+      const isCenter = p === Math.floor(puffCount / 2);
+      const rx = (34 + ((seed * 19 + p * 29) % 44)) * (isCenter ? 1.25 : 1.0) * scaleMult;
+      const ry = rx * (isCenter ? 0.78 : 0.52 + ((p * 5) % 3) * 0.08);
+      const rz = rx * (0.74 + ((seed + p) % 3) * 0.11);
+      g.scale(rx, ry, rz);
+
+      const ox = (p - (puffCount - 1) * 0.5) * 34 * scaleMult + Math.sin(seed + p * 1.7) * 14 * scaleMult;
+      const oy = (isCenter ? 20 : ((p % 2 === 0 ? 1 : -1) * 7)) * scaleMult;
+      const oz = Math.cos(seed * 2.1 + p * 1.3) * 22 * scaleMult;
+      g.translate(ox, oy, oz);
+
+      // 略微压平底部形成经典积云扁平底面
+      const pos = g.attributes.position as THREE.BufferAttribute;
+      const minFloor = -12 * scaleMult;
+      for (let i = 0; i < pos.count; i++) {
+        const y = pos.getY(i);
+        if (y < minFloor) {
+          pos.setY(i, minFloor + (y - minFloor) * 0.25);
+        }
+      }
+      g.computeVertexNormals();
+      puffs.push(g);
+    }
+    return mergeGeometries(puffs, false)!;
+  }
+
+  /** 创建 14 团环天大白云 + 6 团高空巡游主视觉立体白云 */
   private createCartoonClouds(): THREE.Group {
     const group = new THREE.Group();
     const clusterCount = 14;
 
     for (let c = 0; c < clusterCount; c++) {
-      const puffCount = 6 + (c % 5);
-      const puffs: THREE.BufferGeometry[] = [];
-      for (let p = 0; p < puffCount; p++) {
-        const g = new THREE.IcosahedronGeometry(1.0, 2);
-        const rx = 42 + ((c * 17 + p * 31) % 68);
-        const ry = rx * (0.56 + ((p * 7) % 3) * 0.10);
-        const rz = rx * (0.72 + ((c + p) % 3) * 0.12);
-        g.scale(rx, ry, rz);
-        const ox = (p - (puffCount - 1) * 0.5) * 44 + Math.sin(c + p * 1.7) * 18;
-        const oy = ((p % 2 === 0 ? 1 : -1) * 12) + (p === Math.floor(puffCount / 2) ? 24 : 0);
-        const oz = Math.cos(c * 2.1 + p * 1.3) * 28;
-        g.translate(ox, oy, oz);
-        puffs.push(g);
-      }
-      const merged = mergeGeometries(puffs, false)!;
-      const cloudMesh = new THREE.Mesh(merged, this.cloudLightMat);
+      const puffCount = 6 + (c % 4);
+      const merged = this.buildCumulusGeometry(c + 1, puffCount, 1.05);
+      const cloudMesh = new THREE.Mesh(merged, this.cloudShaderMat);
       cloudMesh.layers.set(1);
 
       const angle = (c / clusterCount) * Math.PI * 2 + (c % 3) * 0.11;
-      const radius = 920 + (c % 4) * 180;
-      const height = 225 + (c % 5) * 36;
+      const radius = 840 + (c % 4) * 165;
+      const height = 210 + (c % 5) * 32;
       cloudMesh.position.set(60 + Math.cos(angle) * radius, height, -10 + Math.sin(angle) * radius);
       cloudMesh.rotation.y = -angle + Math.PI * 0.5;
       group.add(cloudMesh);
     }
 
+    // 6 朵天际线附近饱满主景大白云（东西缓飘，晴空最出片）
+    const heroSpecs: Array<[number, number, number, number]> = [
+      [-180, 178, -320, 0.85],
+      [90, 194, -360, 0.96],
+      [340, 185, -260, 0.88],
+      [-240, 190, 220, 0.82],
+      [140, 202, 270, 0.92],
+      [420, 182, 85, 0.86],
+    ];
+    heroSpecs.forEach(([x, y, z, sc], idx) => {
+      const geo = this.buildCumulusGeometry(idx + 31, 7, sc);
+      const m = new THREE.Mesh(geo, this.cloudShaderMat);
+      m.layers.set(1);
+      m.position.set(x, y, z);
+      m.rotation.y = idx * 0.65;
+      group.add(m);
+      this.driftClouds.push({
+        mesh: m,
+        baseX: x,
+        baseY: y,
+        baseZ: z,
+        speedX: 2.2 + (idx % 3) * 0.65,
+        phase: idx * 1.3,
+      });
+    });
+
     return group;
   }
 
-  private createStarField(): THREE.Points {
-    const count = 480;
+  private createStarField(): { points: THREE.Points; mat: THREE.ShaderMaterial } {
+    const count = 1550;
     const positions = new Float32Array(count * 3);
+    const sizes = new Float32Array(count);
+    const phases = new Float32Array(count);
+    const speeds = new Float32Array(count);
+    const colors = new Float32Array(count * 3);
+    const starCols = [
+      new THREE.Color('#ffffff'),
+      new THREE.Color('#b8dcff'),
+      new THREE.Color('#ffe6b5'),
+      new THREE.Color('#d8ceff'),
+      new THREE.Color('#d8efff'),
+    ];
+    const tmpV = new THREE.Vector3();
+
     for (let i = 0; i < count; i++) {
-      const u = ((i * 73.13) % 1 + 1) % 1;
-      const v = ((i * 191.37) % 1 + 1) % 1;
-      const theta = u * Math.PI * 2;
-      const phi = Math.acos(0.18 + v * 0.82);
+      const u = ((i * 0.75487766) % 1 + 1) % 1;
+      const v = ((i * 0.56984029 + (i % 7) * 0.13) % 1 + 1) % 1;
+      const isMilkyBand = i >= 1150;
+      let theta = u * Math.PI * 2;
+      let phi = Math.acos(0.03 + v * 0.95);
+
+      if (isMilkyBand) {
+        const bandT = (i - 1150) / (count - 1150);
+        theta = bandT * Math.PI * 2.0 - 0.8;
+        const elev = 0.08 + 0.34 * Math.sin(bandT * Math.PI) + (u - 0.5) * 0.14;
+        phi = Math.acos(THREE.MathUtils.clamp(elev, 0.04, 0.94));
+      }
+
       const r = 1850;
-      positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-      positions[i * 3 + 1] = r * Math.cos(phi);
-      positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+      tmpV.set(
+        r * Math.sin(phi) * Math.cos(theta),
+        r * Math.cos(phi),
+        r * Math.sin(phi) * Math.sin(theta)
+      );
+      positions[i * 3] = tmpV.x;
+      positions[i * 3 + 1] = tmpV.y;
+      positions[i * 3 + 2] = tmpV.z;
+
+      const isBright = i < 180 && i % 2 === 0;
+      sizes[i] = isBright ? 6.8 + (i % 5) * 0.9 : isMilkyBand ? 2.6 + (i % 3) * 0.6 : 2.9 + (i % 4) * 0.75;
+      phases[i] = i * 2.31;
+      // 缓慢呼吸闪烁周期（约 7~15 秒一个明暗周期）
+      speeds[i] = 0.42 + ((i * 37) % 17) * 0.028;
+
+      const c = starCols[i % starCols.length];
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
     }
+
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const mat = new THREE.PointsMaterial({
-      color: '#dceeff',
-      size: 2.6,
+    geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+    geo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+    geo.setAttribute('aSpeed', new THREE.BufferAttribute(speeds, 1));
+    geo.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
+
+    const mat = new THREE.ShaderMaterial({
+      uniforms: this.starUniforms,
       transparent: true,
-      opacity: 0,
       depthWrite: false,
       fog: false,
+      blending: THREE.AdditiveBlending,
+      vertexShader: /* glsl */ `
+        uniform float uTime;
+        uniform float uPixelRatio;
+        attribute float aSize;
+        attribute float aPhase;
+        attribute float aSpeed;
+        attribute vec3 aColor;
+        varying vec3 vColor;
+        varying float vTwinkle;
+        varying float vSize;
+
+        void main() {
+          vColor = aColor;
+          vSize = aSize;
+          float wave = 0.5 + 0.5 * sin(uTime * aSpeed + aPhase);
+          vTwinkle = 0.22 + 0.78 * pow(wave, 1.35);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = aSize * (0.65 + 0.45 * vTwinkle) * uPixelRatio;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uOpacity;
+        varying vec3 vColor;
+        varying float vTwinkle;
+        varying float vSize;
+
+        void main() {
+          vec2 d = gl_PointCoord - vec2(0.5);
+          float r = length(d) * 2.0;
+          if (r > 1.0) discard;
+          float core = exp(-r * r * 2.6);
+          float crossGlow = vSize > 6.0
+            ? (exp(-abs(d.x) * 13.0) * exp(-abs(d.y) * 3.2) + exp(-abs(d.y) * 13.0) * exp(-abs(d.x) * 3.2)) * 0.68
+            : 0.0;
+          float alpha = clamp((core + crossGlow) * uOpacity * vTwinkle * 1.18, 0.0, 1.0);
+          gl_FragColor = vec4(vColor * (1.35 + crossGlow * 0.85), alpha);
+        }
+      `,
     });
+
     const pts = new THREE.Points(geo, mat);
     pts.renderOrder = -2;
-    return pts;
+    pts.frustumCulled = false;
+    return { points: pts, mat };
+  }
+
+  private createMeteorStreak(): { mesh: THREE.Mesh; mat: THREE.ShaderMaterial } {
+    const geo = new THREE.PlaneGeometry(1, 1);
+    const mat = new THREE.ShaderMaterial({
+      uniforms: this.meteorUniforms,
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uProgress;
+        varying vec2 vUv;
+        void main() {
+          float along = clamp(vUv.x, 0.0, 1.0);
+          float crossDist = abs(vUv.y - 0.5) * 2.0;
+          float tailFade = pow(along, 1.85);
+          float widthProfile = mix(0.16, 0.85, along);
+          float core = exp(-pow(crossDist / max(0.05, widthProfile * 0.30), 2.0));
+          float brightHead = exp(-pow((1.0 - along) * 11.0, 2.0)) * exp(-crossDist * crossDist * 9.0);
+          float lifeFade = smoothstep(0.0, 0.14, uProgress) * (1.0 - smoothstep(0.76, 1.0, uProgress));
+          float alpha = clamp((tailFade * core * 0.88 + brightHead * 1.35) * lifeFade, 0.0, 1.0);
+          vec3 col = mix(vec3(0.55, 0.84, 1.0), vec3(1.0, 0.99, 0.94), clamp(along * 0.85 + brightHead * 0.5, 0.0, 1.0));
+          gl_FragColor = vec4(col * (1.05 + brightHead * 0.65), alpha);
+        }
+      `,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = -1;
+    mesh.frustumCulled = false;
+    mesh.visible = false;
+    return { mesh, mat };
+  }
+
+  private updateMeteor(dt: number, nightFactor: number, camera?: THREE.Camera): void {
+    if (nightFactor <= 0.42 || !camera) {
+      this.meteorMesh.visible = false;
+      this.meteorActive = false;
+      this.meteorCooldown = Math.min(this.meteorCooldown, 2.2);
+      return;
+    }
+
+    if (!this.meteorActive) {
+      this.meteorCooldown -= dt;
+      if (this.meteorCooldown <= 0) {
+        camera.getWorldDirection(this.tmpCamFwd);
+        this.tmpCamRight.crossVectors(this.tmpCamFwd, THREE.Object3D.DEFAULT_UP);
+        if (this.tmpCamRight.lengthSq() < 0.0001) this.tmpCamRight.set(1, 0, 0);
+        this.tmpCamRight.normalize();
+        this.tmpCamUp.crossVectors(this.tmpCamRight, this.tmpCamFwd).normalize();
+
+        const side = this.meteorSide;
+        this.meteorSide *= -1;
+
+        const dirStart = new THREE.Vector3()
+          .copy(this.tmpCamFwd)
+          .addScaledVector(this.tmpCamRight, side * 0.24)
+          .addScaledVector(this.tmpCamUp, 0.28);
+        dirStart.y = Math.max(dirStart.y, 0.22);
+        dirStart.normalize();
+
+        const dirEnd = new THREE.Vector3()
+          .copy(this.tmpCamFwd)
+          .addScaledVector(this.tmpCamRight, -side * 0.16)
+          .addScaledVector(this.tmpCamUp, 0.10);
+        dirEnd.y = Math.max(dirEnd.y, 0.10);
+        dirEnd.normalize();
+
+        const r = 1400;
+        this.meteorStart.copy(camera.position).addScaledVector(dirStart, r);
+        this.meteorEnd.copy(camera.position).addScaledVector(dirEnd, r);
+        this.meteorActive = true;
+        this.meteorElapsed = 0;
+        this.meteorCooldown = 10.0;
+      }
+    }
+
+    if (!this.meteorActive) {
+      this.meteorMesh.visible = false;
+      return;
+    }
+
+    const duration = 1.4;
+    this.meteorElapsed += dt;
+    const p = this.meteorElapsed / duration;
+    if (p >= 1.0) {
+      this.meteorActive = false;
+      this.meteorMesh.visible = false;
+      return;
+    }
+
+    const tailFrac = Math.max(0.0, p - 0.34);
+    this.tmpHead.copy(this.meteorStart).lerp(this.meteorEnd, p);
+    this.tmpTail.copy(this.meteorStart).lerp(this.meteorEnd, tailFrac);
+    const len = this.tmpHead.distanceTo(this.tmpTail);
+    if (len < 1.0) {
+      this.meteorMesh.visible = false;
+      return;
+    }
+
+    this.tmpMid.copy(this.tmpTail).add(this.tmpHead).multiplyScalar(0.5);
+    this.tmpAxisX.copy(this.tmpHead).sub(this.tmpTail).normalize();
+    this.tmpAxisZ.copy(camera.position).sub(this.tmpMid).normalize();
+    this.tmpAxisY.crossVectors(this.tmpAxisZ, this.tmpAxisX).normalize();
+    this.tmpAxisZ.crossVectors(this.tmpAxisX, this.tmpAxisY).normalize();
+
+    this.tmpBasisMat.makeBasis(this.tmpAxisX, this.tmpAxisY, this.tmpAxisZ);
+    this.meteorMesh.quaternion.setFromRotationMatrix(this.tmpBasisMat);
+    this.meteorMesh.position.copy(this.tmpMid);
+    this.meteorMesh.scale.set(len, 7.5, 1);
+    this.meteorUniforms.uProgress.value = p;
+    this.meteorMesh.visible = true;
   }
 
   public setShadowMapSize(size: ShadowResolution): void {
@@ -333,6 +675,7 @@ export class TimeOfDaySystem {
   public setRainFactor(factor: number): void {
     this.rainFactor = THREE.MathUtils.clamp(factor, 0, 1);
     this.domeUniforms.uRainFactor.value = this.rainFactor;
+    this.cloudUniforms.uRainFactor.value = this.rainFactor;
     this.updateFogDensity();
   }
 
@@ -357,15 +700,15 @@ export class TimeOfDaySystem {
     }
     if (hours <= 12.0) {
       const t = (hours - 6.5) / 5.5;
-      return 8 + Math.sin(t * Math.PI * 0.5) * 34;
+      return 8 + Math.sin(t * Math.PI * 0.5) * 38;
     }
     if (hours <= 16.5) {
       const t = (hours - 12.0) / 4.5;
-      return THREE.MathUtils.lerp(42, 15, Math.pow(t, 1.06));
+      return THREE.MathUtils.lerp(46, 16, Math.pow(t, 1.06));
     }
     if (hours <= 19.25) {
       const t = (hours - 16.5) / 2.75;
-      return THREE.MathUtils.lerp(15.0, 1.2, Math.pow(t, 0.92));
+      return THREE.MathUtils.lerp(16.0, 1.2, Math.pow(t, 0.92));
     }
     if (hours <= 20.3) {
       const t = (hours - 19.25) / 1.05;
@@ -375,15 +718,16 @@ export class TimeOfDaySystem {
   }
 
   private updateFogDensity(): void {
-    const base = THREE.MathUtils.lerp(0.00085, 0.00095, this.state.nightFactor);
-    const sunsetHaze = this.state.sunsetFactor * 0.00022;
-    const rainHaze = this.rainFactor * 0.0008;
+    // 大幅减轻白天雾感，让远山、建筑与湖面通透清亮
+    const base = THREE.MathUtils.lerp(0.00038, 0.00068, this.state.nightFactor);
+    const sunsetHaze = this.state.sunsetFactor * 0.00018;
+    const rainHaze = this.rainFactor * 0.00075;
     const d = (base + sunsetHaze + rainHaze) * this.fogDensityScale;
     this.fog.density = d;
     this.state.fogDensity = d;
   }
 
-  public update(hoursRaw: number, _forcePmrem = false, elapsedSec = 0): TimeOfDayState {
+  public update(hoursRaw: number, _forcePmrem = false, elapsedSec = 0, camera?: THREE.Camera): TimeOfDayState {
     const hours = ((hoursRaw % 24) + 24) % 24;
     this.state.hours = hours;
 
@@ -418,24 +762,23 @@ export class TimeOfDaySystem {
     this.domeUniforms.uNightFactor.value = nightFactor;
     this.domeUniforms.uSunsetFactor.value = lowSunBand;
 
-    // 缓慢旋转 3D 卡通积云环并随昼夜着桃金/通透月蓝（告别夜间黑云团）
-    this.cloudRing.rotation.y = elapsedSec * 0.0028;
-    this.cloudColor
-      .set('#f8fbff')
-      .lerp(new THREE.Color('#ffd3a8'), lowSunBand * 0.85)
-      .lerp(new THREE.Color('#3b6098'), nightFactor);
-    if (this.rainFactor > 0.01) {
-      this.cloudColor.lerp(new THREE.Color('#7f92a8'), this.rainFactor * 0.65);
+    this.cloudUniforms.uSunDir.value.copy(this.state.sunDirection);
+    this.cloudUniforms.uNightFactor.value = nightFactor;
+    this.cloudUniforms.uSunsetFactor.value = lowSunBand;
+
+    // 缓慢旋转远景云环 & 横向飘动主景大白云
+    this.cloudRing.rotation.y = elapsedSec * 0.0022;
+    for (let i = 0; i < this.driftClouds.length; i++) {
+      const dc = this.driftClouds[i];
+      const wrapped = (((dc.baseX + 550 + elapsedSec * dc.speedX) % 1100) + 1100) % 1100 - 550;
+      dc.mesh.position.x = wrapped;
+      dc.mesh.position.y = dc.baseY + Math.sin(elapsedSec * 0.25 + dc.phase) * 2.5;
     }
-    this.cloudLightMat.color.copy(this.cloudColor);
-    this.cloudLightMat.emissive.copy(this.cloudColor).multiplyScalar(THREE.MathUtils.lerp(0.65, 0.95, nightFactor));
-    this.cloudLightMat.emissiveIntensity = THREE.MathUtils.lerp(0.32, 0.45, nightFactor);
-    this.cloudLightMat.opacity = THREE.MathUtils.lerp(0.96, 0.34, nightFactor);
 
     // Neutral 色调映射下的曝光值
-    this.state.recommendedExposure = THREE.MathUtils.lerp(1.0, 1.1, nightFactor);
+    this.state.recommendedExposure = THREE.MathUtils.lerp(1.02, 1.1, nightFactor);
 
-    const warmWhite = new THREE.Color('#fff4dc');
+    const warmWhite = new THREE.Color('#fff6e4');
     const amberGold = new THREE.Color('#ffa858');
     const sunsetCrimson = new THREE.Color('#ff6a3d');
     const sunColor = new THREE.Color();
@@ -449,15 +792,15 @@ export class TimeOfDaySystem {
     this.state.sunColor.copy(sunColor);
     this.sunLight.color.copy(sunColor);
 
-    const noonFog = new THREE.Color('#bcdff5');
+    const noonFog = new THREE.Color('#a6dcff');
     const sunsetFog = new THREE.Color('#e7a77a');
     const nightFog = new THREE.Color('#1e3762');
     const rainFogDay = new THREE.Color('#7b90a6');
     const rainFogNight = new THREE.Color('#192840');
 
-    const fogColor = noonFog.clone().lerp(sunsetFog, lowSunBand * 0.92);
+    const fogColor = noonFog.clone().lerp(sunsetFog, lowSunBand * 0.90);
     if (this.seasonFogMix > 0.005) {
-      fogColor.lerp(this.seasonFogTint, this.seasonFogMix * (1.0 - lowSunBand * 0.55));
+      fogColor.lerp(this.seasonFogTint, this.seasonFogMix * 0.72 * (1.0 - lowSunBand * 0.55));
     }
     fogColor.lerp(nightFog, nightFactor);
     if (this.rainFactor > 0.01) {
@@ -490,10 +833,10 @@ export class TimeOfDaySystem {
 
     this.moonLight.intensity = nightFactor * 0.56;
 
-    const hemiSkyDay = new THREE.Color('#9fd0ff');
+    const hemiSkyDay = new THREE.Color('#88ccff');
     const hemiSkySunset = new THREE.Color('#eab08a');
     const hemiSkyNight = new THREE.Color('#4d78ba');
-    const hemiGroundDay = new THREE.Color('#6f8a4f');
+    const hemiGroundDay = new THREE.Color('#6a8e4c');
     const hemiGroundSunset = new THREE.Color('#6a4e42');
     const hemiGroundNight = new THREE.Color('#283a58');
 
@@ -504,15 +847,24 @@ export class TimeOfDaySystem {
       .copy(hemiGroundDay)
       .lerp(hemiGroundSunset, lowSunBand * 0.72)
       .lerp(hemiGroundNight, nightFactor);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(0.88, 0.56, nightFactor);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.92, 0.56, nightFactor);
 
-    const starMat = this.starField.material as THREE.PointsMaterial;
-    starMat.opacity = THREE.MathUtils.smoothstep(nightFactor, 0.4, 0.95) * 0.8;
+    const dt = this.lastElapsedSec >= 0 ? THREE.MathUtils.clamp(elapsedSec - this.lastElapsedSec, 0, 0.1) : 0;
+    this.lastElapsedSec = elapsedSec;
+
+    this.starUniforms.uTime.value = elapsedSec;
+    this.starUniforms.uPixelRatio.value = Math.min(this.renderer.getPixelRatio(), 2);
+    this.starUniforms.uOpacity.value =
+      THREE.MathUtils.smoothstep(nightFactor, 0.30, 0.90) * (1.0 - this.rainFactor * 0.55);
+
+    this.updateMeteor(dt, nightFactor, camera);
 
     return this.state;
   }
 
   public dispose(): void {
-    this.cloudLightMat.dispose();
+    this.cloudShaderMat.dispose();
+    this.starShaderMat.dispose();
+    this.meteorMat.dispose();
   }
 }

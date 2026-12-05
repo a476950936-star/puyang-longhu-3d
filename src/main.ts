@@ -7,9 +7,11 @@ import { PostProcessingPipeline } from './zelda/postfx';
 import { AmbientAudioController } from './core/ambientAudio';
 import { createLonghuWorld } from './zelda/world';
 import { PlayHud } from './zelda/playHud';
+import { DroneController, type DroneCameraMode } from './zelda/drone';
+import { DroneHud } from './zelda/droneHud';
 import { CinemaDirector } from './camera/cinemaDirector';
 import { LandscapeVideoRecorder } from './camera/videoRecorder';
-import { BottomCapsuleBar, type QualityTier } from './ui/bottomBar';
+import { RightControlDock, type QualityTier } from './ui/rightDock';
 
 interface QualityConfig {
   maxDpr: number;
@@ -30,18 +32,18 @@ const QUALITY_CONFIGS: Record<QualityTier, QualityConfig> = {
 const QUALITY_ORDER: QualityTier[] = ['smooth', 'standard', 'high', 'ultra'];
 
 /**
- * 河南濮阳「龙湖」三段式混合管线 3D 样板间主入口
+ * 河南濮阳「龙湖」《塞尔达》/宫崎骏风 3D 开放世界主入口
  */
 function bootstrap(): void {
   const container = document.getElementById('canvas-container')!;
-  const capsuleEl = document.getElementById('bottom-capsule')!;
+  const rightDockEl = document.getElementById('right-dock')!;
   const recIndicator = document.getElementById('record-indicator')!;
   const recText = document.getElementById('record-text')!;
   const restoreUiBtn = document.getElementById('restore-ui-btn')!;
 
   const params = new URLSearchParams(window.location.search);
   const initialView = params.get('view') ?? 'panorama';
-  const initialHours = params.has('time') ? parseFloat(params.get('time')!) : 16.5; // 默认 16:30 黄金时刻
+  const initialHours = params.has('time') ? parseFloat(params.get('time')!) : 10.0; // 默认 10:00 晴朗上午
   const initialSeason = parseSeasonId(params.get('season'));
   const initialPlayMode = params.get('mode') === 'play';
   const isMobile = window.innerWidth < 768;
@@ -54,12 +56,13 @@ function bootstrap(): void {
         ? 'smooth'
         : 'high';
 
-  let currentHours = Number.isFinite(initialHours) ? initialHours : 16.5;
+  let currentHours = Number.isFinite(initialHours) ? initialHours : 10.0;
   let timePlaying = false;
   let fogScale = 1.0;
   let rainEnabled = params.get('rain') === '1';
   let activePreset = initialView;
   let playMode = false;
+  let droneMode = false;
   const seasonSystem = new SeasonSystem(initialSeason);
 
   if (params.get('ui') === '0') {
@@ -68,7 +71,7 @@ function bootstrap(): void {
 
   const getPixelRatio = () => Math.min(window.devicePixelRatio || 1, QUALITY_CONFIGS[qualityTier].maxDpr);
 
-  // 1. WebGLRenderer（NeutralToneMapping 适配动漫清透高饱和卡通渲染）
+  // 1. WebGLRenderer
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
     powerPreference: 'high-performance',
@@ -83,12 +86,12 @@ function bootstrap(): void {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   container.appendChild(renderer.domElement);
 
-  // 2. 场景与摄影机（启用 Layer 0 描边实体 + Layer 1 草海/云/水/雨丝）
+  // 2. 场景与摄影机（启用 Layer 0 描边实体 + Layer 1 建筑/植被/天空/云/水/主角）
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 1.0, 3200);
   camera.layers.enable(1);
 
-  // 3. 24h 日照、物理天空与节流 PMREM + 雨雪景天气
+  // 3. 24h 日照、湛蓝晴空、大白云与雨雪天气
   const todSystem = new TimeOfDaySystem(renderer, scene);
   todSystem.setFogDensityScale(fogScale);
   todSystem.setShadowCoverage(270, 15, -10);
@@ -98,7 +101,7 @@ function bootstrap(): void {
   rainSystem.setWinterFactor(seasonSystem.getState().weights.winter);
   if (rainEnabled) todSystem.setRainFactor(1.0);
 
-  // 4. 电影级后处理（末尾必加 OutputPass）
+  // 4. 后处理管线
   const postPipeline = new PostProcessingPipeline(
     renderer,
     scene,
@@ -108,14 +111,18 @@ function bootstrap(): void {
   );
   postPipeline.resize(window.innerWidth, window.innerHeight, getPixelRatio());
 
-  // 5. 构建龙湖《塞尔达》风格开放世界
+  // 5. 构建龙湖开放世界 + 四旋翼无人机
   const longhuScene = createLonghuWorld();
   scene.add(longhuScene.root);
+
+  const drone = new DroneController(renderer.domElement);
+  scene.add(drone.group);
 
   // 6. 摄影运镜导演与环境音效
   const director = new CinemaDirector(camera, renderer.domElement);
   const ambientAudio = new AmbientAudioController();
   longhuScene.player.bindAudio(ambientAudio);
+  drone.bindAudio(ambientAudio);
 
   function snapThirdPersonCamera(dist = 15, height = 6.8): void {
     const p = longhuScene.player.position;
@@ -124,18 +131,73 @@ function bootstrap(): void {
     director.snapToPose(camPos, lookTarget);
   }
 
+  function syncAllDockModes(): void {
+    rightDock.sync({
+      droneMode,
+      bikeMode: playMode && longhuScene.player.isRidingBike(),
+      playMode,
+      cinemaEnabled: director.isAutoCinema(),
+    });
+  }
+
+  function setDroneMode(enabled: boolean): void {
+    if (droneMode === enabled) return;
+    droneMode = enabled;
+    director.setDroneMode(enabled);
+    if (enabled) {
+      if (longhuScene.player.isRidingBike()) {
+        longhuScene.player.dismountBike();
+      }
+      drone.launchFrom(longhuScene.player.position, longhuScene.player.heroGroup.rotation.y);
+      longhuScene.player.setDronePiloting(true, drone.position);
+    } else {
+      drone.landAndExit();
+      longhuScene.player.setDronePiloting(false);
+      if (playMode) {
+        snapThirdPersonCamera();
+      } else {
+        const preset = longhuScene.presets.find((p) => p.key === activePreset) ?? longhuScene.presets[0];
+        director.flyToPose(preset.pos, preset.target, 0.75);
+      }
+    }
+    syncAllDockModes();
+    droneHud.sync(drone.getSnapshot());
+    playHud.sync(longhuScene.player.getSnapshot());
+  }
+
+  drone.setOnExit(() => {
+    setDroneMode(false);
+  });
+
   function setPlayMode(enabled: boolean): void {
+    if (enabled && droneMode) {
+      setDroneMode(false);
+    }
     playMode = enabled;
     director.setPlayMode(enabled);
     longhuScene.player.setPlayMode(enabled);
     if (enabled) {
       snapThirdPersonCamera();
     }
-    bottomBar.sync({ playMode, cinemaEnabled: false });
+    syncAllDockModes();
     playHud.sync(longhuScene.player.getSnapshot());
   }
 
-  // 应用画质档位
+  function toggleBikeMode(): void {
+    if (droneMode) {
+      setDroneMode(false);
+    }
+    if (!playMode) {
+      playMode = true;
+      director.setPlayMode(true);
+      longhuScene.player.setPlayMode(true);
+    }
+    longhuScene.player.toggleBikeFromToolbar();
+    snapThirdPersonCamera(13.5, 5.8);
+    syncAllDockModes();
+    playHud.sync(longhuScene.player.getSnapshot());
+  }
+
   function applyQualityTier(tier: QualityTier, syncDofToTier = true): void {
     qualityTier = tier;
     const cfg = QUALITY_CONFIGS[tier];
@@ -148,8 +210,10 @@ function bootstrap(): void {
     applyViewportSize();
   }
 
-  // 切换快捷视角
   function selectPreset(key: string, immediate = false): void {
+    if (droneMode) {
+      setDroneMode(false);
+    }
     if (playMode) {
       setPlayMode(false);
     }
@@ -161,30 +225,22 @@ function bootstrap(): void {
       const pPos = new THREE.Vector3();
       const pTarget = new THREE.Vector3();
       longhuScene.getDragonRaftCameraPose(pPos, pTarget);
-      if (immediate) {
-        director.snapToPose(pPos, pTarget);
-      } else {
-        director.flyToPose(pPos, pTarget);
-      }
+      if (immediate) director.snapToPose(pPos, pTarget);
+      else director.flyToPose(pPos, pTarget);
       director.setFollowRaft(true);
     } else {
       director.setFollowRaft(false);
-      if (immediate) {
-        director.snapToPose(preset.pos, preset.target);
-      } else {
-        director.flyToPose(preset.pos, preset.target);
-      }
+      if (immediate) director.snapToPose(preset.pos, preset.target);
+      else director.flyToPose(preset.pos, preset.target);
     }
-    bottomBar.sync({ activePreset, cinemaEnabled: false });
+    rightDock.sync({ activePreset, cinemaEnabled: false });
   }
 
-  // 7. 视口自适应
   function applyViewportSize(): void {
     const dpr = getPixelRatio();
     const w = window.innerWidth;
     const h = window.innerHeight;
     const aspect = w / Math.max(1, h);
-    // 桌面端微扩至 48° 广角全景，手机竖屏自动补偿水平视野，确保左侧行政大厅与右侧南岸住宅楼同时入框
     camera.fov = aspect < 1 ? THREE.MathUtils.clamp(48 / Math.pow(aspect, 0.38), 48, 72) : 48;
     camera.aspect = aspect;
     camera.updateProjectionMatrix();
@@ -196,19 +252,18 @@ function bootstrap(): void {
   }
   window.addEventListener('resize', applyViewportSize);
 
-  // 8. 零弹窗整页合成横屏录屏（实时录入 3D 画面 + 左上角濮阳字标 + 底部全部开关按钮与滑块 + 鼠标点击轨迹）
   const videoRecorder = new LandscapeVideoRecorder(renderer.domElement, {
     onStatusChange(recording, text) {
       recIndicator.hidden = !recording;
       recText.textContent = text;
-      bottomBar.sync({ recording });
+      rightDock.sync({ recording });
     },
   });
   recIndicator.addEventListener('click', () => {
     if (videoRecorder.active) videoRecorder.stop();
   });
 
-  // 8b. 「点哪里看哪里」射线点击聚焦（单击平滑转向，双击飞抵近景）+ 地面金色涟漪反馈环
+  // 射线点击聚焦 / 点击移动
   const raycaster = new THREE.Raycaster();
   raycaster.layers.enableAll();
   const pointerNdc = new THREE.Vector2();
@@ -232,6 +287,7 @@ function bootstrap(): void {
   let lastClickTime = 0;
 
   function pickAndFocus(clientX: number, clientY: number, closeUp: boolean): void {
+    if (droneMode) return;
     const rect = renderer.domElement.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
@@ -253,7 +309,7 @@ function bootstrap(): void {
       longhuScene.player.setMoveTarget(validHit.point);
     } else {
       director.focusOnPoint(validHit.point, closeUp);
-      bottomBar.sync({ cinemaEnabled: false });
+      rightDock.sync({ cinemaEnabled: false });
     }
 
     focusRing.position.set(validHit.point.x, validHit.point.y + 0.18, validHit.point.z);
@@ -272,7 +328,6 @@ function bootstrap(): void {
     if (e.button !== 0) return;
     const dist = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
     const holdMs = performance.now() - pointerDownTime;
-    // 仅当纯点击（非拖拽旋转/平移）时触发「点哪里看哪里」
     if (dist < 5 && holdMs < 320) {
       const now = performance.now();
       const isDouble = now - lastClickTime < 340;
@@ -281,12 +336,14 @@ function bootstrap(): void {
     }
   });
 
-  // 9. 游玩模式专属极简 HUD 与底部悬浮胶囊控制台
+  // 7. 游玩 HUD、无人机取景 HUD 与右侧悬浮操控栏
   const appEl = document.getElementById('app')!;
   const playHud = new PlayHud(appEl, {
     onExecuteAction(id) {
       if (id === 'ferry') longhuScene.player.triggerFerry();
       else longhuScene.player.triggerPrimaryAction();
+      syncAllDockModes();
+      playHud.sync(longhuScene.player.getSnapshot());
     },
     onFireworkSingle() {
       longhuScene.player.triggerFirework();
@@ -301,6 +358,7 @@ function bootstrap(): void {
     onTeleport(place) {
       longhuScene.player.teleportTo(place);
       snapThirdPersonCamera(15, 7.2);
+      syncAllDockModes();
       playHud.sync(longhuScene.player.getSnapshot());
     },
     onRecallBoat() {
@@ -310,13 +368,13 @@ function bootstrap(): void {
       currentHours = 21.0;
       timePlaying = false;
       todSystem.update(currentHours, true);
-      bottomBar.sync({ hours: currentHours, timePlaying: false });
+      rightDock.sync({ hours: currentHours, timePlaying: false });
     },
     onNightFireworkView() {
       currentHours = 21.0;
       timePlaying = false;
       todSystem.update(currentHours, true);
-      bottomBar.sync({ hours: currentHours, timePlaying: false });
+      rightDock.sync({ hours: currentHours, timePlaying: false });
       director.flyToPose(new THREE.Vector3(156, 16, 48), new THREE.Vector3(268, 22, -40), 0.9);
     },
     onJoystickMove(nx, ny) {
@@ -325,13 +383,38 @@ function bootstrap(): void {
     onJump() {
       longhuScene.player.jump();
     },
+    onBikeBell() {
+      longhuScene.player.ringBikeBell();
+    },
   });
 
-  const bottomBar = new BottomCapsuleBar(
-    capsuleEl,
+  const droneHud = new DroneHud(appEl, {
+    onToggleCameraMode() {
+      drone.toggleCameraMode();
+      droneHud.sync(drone.getSnapshot());
+    },
+    onReturnHome() {
+      drone.startReturnHome();
+      droneHud.sync(drone.getSnapshot());
+    },
+    onExitDrone() {
+      setDroneMode(false);
+    },
+    onJoystickMove(nx, ny) {
+      drone.setJoystick(nx, ny);
+    },
+    onVerticalInput(v) {
+      drone.setVerticalInput(v);
+    },
+  });
+
+  const rightDock = new RightControlDock(
+    rightDockEl,
     longhuScene.presets.map((p) => ({ key: p.key, label: p.label, mobileLabel: p.mobileLabel })),
     {
       activePreset,
+      droneMode,
+      bikeMode: false,
       playMode,
       hours: currentHours,
       timePlaying,
@@ -348,6 +431,12 @@ function bootstrap(): void {
       onSelectPreset(key) {
         selectPreset(key, false);
       },
+      onToggleDroneMode() {
+        setDroneMode(!droneMode);
+      },
+      onToggleBikeMode() {
+        toggleBikeMode();
+      },
       onTogglePlayMode() {
         setPlayMode(!playMode);
       },
@@ -355,12 +444,12 @@ function bootstrap(): void {
         currentHours = hours;
         if (timePlaying) {
           timePlaying = false;
-          bottomBar.sync({ timePlaying: false });
+          rightDock.sync({ timePlaying: false });
         }
       },
       onToggleTimePlay() {
         timePlaying = !timePlaying;
-        bottomBar.sync({ timePlaying });
+        rightDock.sync({ timePlaying });
       },
       onSeasonChange(seasonValue) {
         seasonSystem.snap(seasonValue);
@@ -368,7 +457,7 @@ function bootstrap(): void {
       onCycleSeason() {
         const nextIdx = (Math.round(seasonSystem.getTargetValue()) + 1) % 4;
         seasonSystem.setTarget(nextIdx);
-        bottomBar.sync({ seasonValue: nextIdx });
+        rightDock.sync({ seasonValue: nextIdx });
       },
       onFogChange(scale) {
         fogScale = scale;
@@ -377,31 +466,32 @@ function bootstrap(): void {
       onToggleDof() {
         const next = !postPipeline.isDofEnabled();
         postPipeline.setDofEnabled(next);
-        bottomBar.sync({ dofEnabled: next });
+        rightDock.sync({ dofEnabled: next });
       },
       onToggleRain() {
         rainEnabled = !rainEnabled;
         rainSystem.setEnabled(rainEnabled);
-        bottomBar.sync({ rainEnabled });
+        rightDock.sync({ rainEnabled });
       },
       onToggleCinema() {
+        if (droneMode) setDroneMode(false);
         if (playMode) setPlayMode(false);
         const next = !director.isAutoCinema();
         director.setAutoCinema(next);
-        bottomBar.sync({ cinemaEnabled: next });
+        rightDock.sync({ cinemaEnabled: next });
       },
       onCycleQuality() {
         const idx = QUALITY_ORDER.indexOf(qualityTier);
         const nextTier = QUALITY_ORDER[(idx + 1) % QUALITY_ORDER.length];
         applyQualityTier(nextTier, true);
-        bottomBar.sync({
+        rightDock.sync({
           qualityTier: nextTier,
           dofEnabled: postPipeline.isDofEnabled(),
         });
       },
       onToggleBgm() {
         const next = ambientAudio.toggle();
-        bottomBar.sync({ bgmEnabled: next });
+        rightDock.sync({ bgmEnabled: next });
       },
       onToggleHideUi() {
         document.body.classList.toggle('ui-hidden');
@@ -412,23 +502,45 @@ function bootstrap(): void {
     }
   );
 
-  // 初始化画质与初始视角（或直接进入游玩模式）
   applyQualityTier(qualityTier, true);
   if (params.get('dof') === '0') {
     postPipeline.setDofEnabled(false);
   }
-  bottomBar.sync({ dofEnabled: postPipeline.isDofEnabled() });
+  rightDock.sync({ dofEnabled: postPipeline.isDofEnabled() });
   selectPreset(initialView, true);
   if (initialPlayMode) {
     setPlayMode(true);
+    const px = params.has('x') ? parseFloat(params.get('x')!) : NaN;
+    const pz = params.has('z') ? parseFloat(params.get('z')!) : NaN;
+    const actParam = params.get('act');
+    const act = actParam === 'swim' || actParam === 'bike' || actParam === 'run' ? actParam : 'run';
+    if (Number.isFinite(px) && Number.isFinite(pz)) {
+      longhuScene.player.setPositionForTest(px, pz, act);
+      snapThirdPersonCamera(14, 5.8);
+      syncAllDockModes();
+      playHud.sync(longhuScene.player.getSnapshot());
+    } else if (act === 'bike') {
+      toggleBikeMode();
+    }
+    const camStr = params.get('cam');
+    if (camStr) {
+      const nums = camStr.split(',').map((s) => parseFloat(s));
+      if (nums.length === 6 && nums.every(Number.isFinite)) {
+        director.snapToPose(
+          new THREE.Vector3(nums[0], nums[1], nums[2]),
+          new THREE.Vector3(nums[3], nums[4], nums[5])
+        );
+      }
+    }
+  } else if (params.get('mode') === 'drone') {
+    setDroneMode(true);
   }
 
-  // 快捷键 H 一键隐藏/显示全部 UI，数字 1-5 快速切视角
   window.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement) return;
     if (e.key === 'h' || e.key === 'H') {
       document.body.classList.toggle('ui-hidden');
-    } else if (e.key >= '1' && e.key <= '5') {
+    } else if (!droneMode && e.key >= '1' && e.key <= '5') {
       const idx = parseInt(e.key, 10) - 1;
       const preset = longhuScene.presets[idx];
       if (preset) selectPreset(preset.key, false);
@@ -444,19 +556,40 @@ function bootstrap(): void {
     setTime: (h: number) => {
       currentHours = h;
       todSystem.update(currentHours, true);
-      bottomBar.sync({ hours: currentHours });
+      rightDock.sync({ hours: currentHours });
     },
     setSeason: (s: SeasonId | number) => {
       const st = seasonSystem.snap(s);
       todSystem.setSeason(st);
       rainSystem.setWinterFactor(st.weights.winter);
-      bottomBar.sync({ seasonValue: st.value });
+      rightDock.sync({ seasonValue: st.value });
     },
     setPlayMode: (enabled: boolean) => setPlayMode(Boolean(enabled)),
+    setDroneMode: (enabled: boolean) => setDroneMode(Boolean(enabled)),
+    setDroneCameraMode: (mode: DroneCameraMode) => {
+      drone.setCameraMode(mode);
+      droneHud.sync(drone.getSnapshot());
+    },
+    setBikeMode: (enabled: boolean) => {
+      if (enabled && !longhuScene.player.isRidingBike()) {
+        toggleBikeMode();
+      } else if (!enabled && longhuScene.player.isRidingBike()) {
+        longhuScene.player.dismountBike();
+        syncAllDockModes();
+      }
+    },
+    setPlayerTestPose: (x: number, z: number, mode: 'run' | 'swim' | 'bike' = 'run') => {
+      if (!playMode) setPlayMode(true);
+      longhuScene.player.setPositionForTest(x, z, mode);
+      snapThirdPersonCamera(14, 5.8);
+      syncAllDockModes();
+      playHud.sync(longhuScene.player.getSnapshot());
+    },
     teleportPlayer: (place: 'dock' | 'island' | 'plaza') => {
       if (!playMode) setPlayMode(true);
       longhuScene.player.teleportTo(place);
       snapThirdPersonCamera(15, 7.2);
+      syncAllDockModes();
     },
     triggerAction: (kind: 'primary' | 'ferry' | 'firework' | 'show') => {
       if (kind === 'ferry') longhuScene.player.triggerFerry();
@@ -467,13 +600,13 @@ function bootstrap(): void {
     setQuality: (tier: QualityTier) => {
       if (QUALITY_ORDER.includes(tier)) {
         applyQualityTier(tier, true);
-        bottomBar.sync({ qualityTier: tier, dofEnabled: postPipeline.isDofEnabled() });
+        rightDock.sync({ qualityTier: tier, dofEnabled: postPipeline.isDofEnabled() });
       }
     },
     setRain: (enabled: boolean) => {
       rainEnabled = Boolean(enabled);
       rainSystem.setEnabled(rainEnabled);
-      bottomBar.sync({ rainEnabled });
+      rightDock.sync({ rainEnabled });
     },
     setCamera: (px: number, py: number, pz: number, tx: number, ty: number, tz: number) => {
       director.setFollowRaft(false);
@@ -482,9 +615,11 @@ function bootstrap(): void {
     },
     toggleUi: () => document.body.classList.toggle('ui-hidden'),
     getPlayState: () => longhuScene.player.getSnapshot(),
+    getDroneState: () => drone.getSnapshot(),
     getState: () => ({
       activePreset,
       playMode,
+      droneMode,
       season: seasonSystem.getState().activeId,
       hours: currentHours,
       qualityTier,
@@ -508,7 +643,7 @@ function bootstrap(): void {
 
     if (timePlaying) {
       currentHours = (currentHours + dt * 0.85) % 24;
-      bottomBar.sync({ hours: currentHours });
+      rightDock.sync({ hours: currentHours });
     }
 
     const seasonState = seasonSystem.update(dt);
@@ -523,18 +658,28 @@ function bootstrap(): void {
       if (focusRingAnim <= 0) focusRing.visible = false;
     }
 
-    const playerWake = longhuScene.player.update(dt, elapsed, camera, director.controls.target);
-    longhuScene.setPlayerWake(playerWake);
-
-    director.update(dt, longhuScene);
-
-    const todState = todSystem.update(currentHours, false, elapsed);
+    const todState = todSystem.update(currentHours, false, elapsed, camera);
     const rainFactor = rainSystem.update(dt, camera.position, todState.nightFactor);
     todSystem.setRainFactor(rainFactor);
     renderer.toneMappingExposure = todState.recommendedExposure;
+
+    if (droneMode) {
+      longhuScene.player.setDronePiloting(true, drone.position);
+      drone.update(dt, elapsed, camera, director.controls.target, longhuScene.player.position);
+      droneHud.sync(drone.getSnapshot());
+    }
+
+    const playerWake = longhuScene.player.update(dt, elapsed, camera, director.controls.target, todState.nightFactor);
+    longhuScene.setPlayerWake(playerWake);
+
+    if (!droneMode) {
+      director.update(dt, longhuScene);
+    }
+
     longhuScene.update(elapsed, dt, todState, rainFactor, seasonState);
     if (playMode) {
       playHud.sync(longhuScene.player.getSnapshot());
+      syncAllDockModes();
     }
     if (longhuScene.preRender) {
       longhuScene.preRender(renderer, scene, camera);

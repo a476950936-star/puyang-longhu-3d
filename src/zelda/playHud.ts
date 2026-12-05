@@ -4,6 +4,7 @@ import type { PlayerActivity, PlayerContextAction, PlayerSnapshot } from './play
 const ACTIVITY_LABELS: Record<PlayerActivity, string> = {
   run: '步行探索',
   swim: '湖中游泳',
+  bike: '骑行兜风',
   row: '划船中',
   ferry: '摆渡游湖',
   ride_dragon: '乘游龙竹筏',
@@ -23,6 +24,7 @@ export interface PlayHudCallbacks {
   onSetNightTime: () => void;
   onJoystickMove: (nx: number, ny: number) => void;
   onJump: () => void;
+  onBikeBell: () => void;
 }
 
 /**
@@ -117,7 +119,7 @@ export class PlayHud {
 
     const hintLine = document.createElement('div');
     hintLine.className = 'play-hint-line';
-    hintLine.textContent = 'WASD/方向键移动 · Shift 加速 · Space 跳 · 走进水里自动游泳 · F 上下船/钓鱼 · E/R 放烟花';
+    hintLine.textContent = 'WASD 移动 · Shift 加速 · Space 跳 · 走进水里自动游泳 · F 上下车/船/钓鱼 · B 车铃 · E/R 放烟花';
 
     actionWrap.append(this.contextRow, fwRow, hintLine);
     this.root.appendChild(actionWrap);
@@ -178,7 +180,13 @@ export class PlayHud {
     jumpBtn.textContent = '跳 / 提竿';
     jumpBtn.addEventListener('click', () => callbacks.onJump());
 
-    touchWrap.append(joyBase, jumpBtn);
+    const bellBtn = document.createElement('button');
+    bellBtn.type = 'button';
+    bellBtn.className = 'touch-bell-btn';
+    bellBtn.textContent = '🔔 车铃';
+    bellBtn.addEventListener('click', () => callbacks.onBikeBell());
+
+    touchWrap.append(joyBase, jumpBtn, bellBtn);
     this.root.appendChild(touchWrap);
 
     parent.appendChild(this.root);
@@ -186,6 +194,7 @@ export class PlayHud {
 
   public sync(snap: PlayerSnapshot): void {
     document.body.classList.toggle('play-mode-active', snap.playMode);
+    document.body.classList.toggle('bike-mode-active', snap.playMode && snap.activity === 'bike');
     if (!snap.playMode) return;
 
     this.statusText.textContent = `${snap.locationName} · ${ACTIVITY_LABELS[snap.activity]}`;

@@ -207,6 +207,45 @@ export class AmbientAudioController {
     });
   }
 
+  /** 清脆金属共享单车铃声（叮铃叮铃） */
+  public playBikeBell(): void {
+    const ctx = this.ensureAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [0, 0.14].forEach((offset) => {
+      [2480, 3720].forEach((hz, idx) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(hz, now + offset);
+        g.gain.setValueAtTime(idx === 0 ? 0.075 : 0.035, now + offset);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.34);
+        osc.connect(g).connect(ctx.destination);
+        osc.start(now + offset);
+        osc.stop(now + offset + 0.36);
+      });
+    });
+  }
+
+  /** 无人机起飞/返航清亮电子提示音 */
+  public playDroneChime(takeoff = true): void {
+    const ctx = this.ensureAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const notes = takeoff ? [523.25, 659.25, 783.99] : [783.99, 659.25, 523.25];
+    notes.forEach((hz, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(hz, now + i * 0.065);
+      g.gain.setValueAtTime(0.05, now + i * 0.065);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.065 + 0.24);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(now + i * 0.065);
+      osc.stop(now + i * 0.065 + 0.26);
+    });
+  }
+
   public dispose(): void {
     this.stop();
     if (this.ctx) {

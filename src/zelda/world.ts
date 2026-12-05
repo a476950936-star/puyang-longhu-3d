@@ -17,6 +17,8 @@ import { createZeldaArchitecture } from './architecture';
 import { createZeldaTraffic } from './traffic';
 import { createZeldaBoatsAndDragonRaft } from './boats';
 import { createZeldaFountain } from './fountain';
+import { createUnderwaterFish } from './fish';
+import { createIslandBirds } from './birds';
 import { FireworkSystem } from './fireworks';
 import { PlayerController } from './player';
 
@@ -85,6 +87,12 @@ export function createLonghuWorld(): LonghuWorldModule {
   const fountain = createZeldaFountain();
   root.add(fountain.group);
 
+  const underwaterFish = createUnderwaterFish();
+  root.add(underwaterFish.group);
+
+  const islandBirds = createIslandBirds();
+  root.add(islandBirds.group);
+
   const fireworks = new FireworkSystem();
   root.add(fireworks.group);
 
@@ -119,7 +127,7 @@ export function createLonghuWorld(): LonghuWorldModule {
       fountain.setParticleRatio(fullParticles ? 1.0 : 0.6);
     },
     setPlayerWake(wake: THREE.Vector4) {
-      boatsAndDragon.boatWakes[4].copy(wake);
+      boatsAndDragon.boatWakes[7].copy(wake);
     },
     getDragonRaftCameraPose(outPos: THREE.Vector3, outTarget: THREE.Vector3) {
       boatsAndDragon.getDragonRaftCameraPose(outPos, outTarget);
@@ -133,10 +141,11 @@ export function createLonghuWorld(): LonghuWorldModule {
       };
     },
     update(elapsed: number, dt: number, tod: TimeOfDayState, rainFactor = 0, season?: SeasonState) {
-      updateToonUniforms(tod, elapsed, season);
+      updateToonUniforms(tod, elapsed, season, rainFactor);
       terrain.setRainFactor(rainFactor);
       if (season) terrain.setSeason(season);
       boatsAndDragon.update(elapsed, tod.nightFactor, tod.sunsetFactor);
+      player.bicycles.updateNightLights(tod.nightFactor);
       fireworks.update(dt);
       water.update(
         elapsed,
@@ -151,6 +160,8 @@ export function createLonghuWorld(): LonghuWorldModule {
       architecture.setNightFactor(tod.nightFactor);
       traffic.update(elapsed, tod.nightFactor);
       fountain.update(elapsed, tod.nightFactor);
+      underwaterFish.update(elapsed, tod.nightFactor);
+      islandBirds.update(elapsed, tod.nightFactor);
     },
     preRender(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
       lastCamPos.copy(camera.position);

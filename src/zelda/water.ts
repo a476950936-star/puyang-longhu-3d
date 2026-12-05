@@ -58,7 +58,7 @@ export function createLonghuWater(options: LakeWaterOptions): LakeWaterHandle {
   for (let i = 0; i < 12; i++) dragonPts.push(new THREE.Vector3(0, -100, 0));
 
   const boatWakePts: THREE.Vector4[] = [];
-  for (let i = 0; i < 5; i++) boatWakePts.push(new THREE.Vector4(0, 0, 0, 0));
+  for (let i = 0; i < 8; i++) boatWakePts.push(new THREE.Vector4(0, 0, 0, 0));
 
   let currentReflRes = 512;
   let reflFrameSkip = 1;
@@ -143,7 +143,7 @@ export function createLonghuWater(options: LakeWaterOptions): LakeWaterHandle {
     uniform vec2 uPiers[16];
     uniform vec3 uFountainLights[6];
     uniform vec3 uDragonLights[12];
-    uniform vec4 uBoatWakes[5];
+    uniform vec4 uBoatWakes[8];
     uniform sampler2D uReflectionMap;
     uniform float uHasReflection;
     uniform mat4 uReflViewProj;
@@ -226,58 +226,56 @@ export function createLonghuWater(options: LakeWaterOptions): LakeWaterHandle {
       vec3 nightWater = mix(vec3(0.086, 0.227, 0.431), vec3(0.047, 0.133, 0.275), tDeep);
       vec3 waterBody = mix(dayWater, nightWater, uNightFactor);
 
-      // 平面倒影（做 4 级卡通量化，混合比例最高 0.35）
+      // 平面倒影（柔和水波微颤混合，最高 0.24，保持水体清透）
       float cosTheta = clamp(dot(viewDir, normal), 0.0, 1.0);
-      float fresnel = 0.08 + 0.65 * pow(1.0 - cosTheta, 3.0);
+      float fresnel = 0.06 + 0.58 * pow(1.0 - cosTheta, 3.0);
       vec3 envRefl = mix(uFogColor, uSkyColor, 0.5);
       if (uHasReflection > 0.5) {
         vec4 reflClip = uReflViewProj * vec4(vWorldPos.x, 0.0, vWorldPos.z, 1.0);
         if (reflClip.w > 0.0) {
-          vec2 reflUv = reflClip.xy / reflClip.w * 0.5 + 0.5 + normal.xz * 0.015;
-          float edgeFade = smoothstep(0.0, 0.06, reflUv.x) * smoothstep(1.0, 0.94, reflUv.x)
-                         * smoothstep(0.0, 0.06, reflUv.y) * smoothstep(1.0, 0.94, reflUv.y);
+          vec2 reflUv = reflClip.xy / reflClip.w * 0.5 + 0.5 + normal.xz * 0.026;
+          float edgeFade = smoothstep(0.0, 0.08, reflUv.x) * smoothstep(1.0, 0.92, reflUv.x)
+                         * smoothstep(0.0, 0.08, reflUv.y) * smoothstep(1.0, 0.92, reflUv.y);
           vec3 planar = texture2D(uReflectionMap, clamp(reflUv, 0.002, 0.998)).rgb;
-          vec3 quantRefl = floor(planar * 4.0 + 0.35) / 4.0;
-          envRefl = mix(envRefl, quantRefl, edgeFade * 0.9);
+          envRefl = mix(envRefl, planar, edgeFade * 0.85);
         }
       }
-      float reflWeight = min(0.35, fresnel * 0.42);
+      float reflWeight = min(0.24, fresnel * 0.34);
       vec3 color = mix(waterBody, envRefl, reflWeight);
 
-      // 手绘白色水波纹线（两层流动低频噪声等值线，稀疏遮罩，远景淡出）
       float camDist = length(cameraPosition - vWorldPos);
-      float waveVis = 1.0 - smoothstep(140.0, 420.0, camDist);
-      float w1 = noise(vWorldPos.xz * 0.14 + vec2(uTime * 0.12, -uTime * 0.08));
-      float w2 = noise(vWorldPos.xz * 0.11 - vec2(uTime * 0.09, uTime * 0.11));
-      float contour = 1.0 - smoothstep(0.015, 0.045, abs(fract((w1 * 0.6 + w2 * 0.4) * 5.2 - uTime * 0.05) - 0.5));
-      float sparseMask = smoothstep(0.50, 0.66, noise(vWorldPos.xz * 0.045 + vec2(uTime * 0.02, 0.0)));
-      float handLines = contour * sparseMask * waveVis * 0.52 * (1.0 - uNightFactor * 0.65);
 
-      // 岸边实线白边 + 随时间外推虚线波环 + 16 个桥墩白环
+      // 岸边柔和泡沫 + 碎裂微澜 + 16 个桥墩柔化水环（无生硬实心正圆环）
       float nFoam = noise(vWorldPos.xz * 0.55 + vec2(uTime * 0.18, -uTime * 0.14));
-      float shoreSolid = 1.0 - smoothstep(0.75, 1.05, shoreDist + (nFoam - 0.5) * 0.45);
+      float shoreSolid = (1.0 - smoothstep(0.55, 1.0, shoreDist + (nFoam - 0.5) * 0.55)) * 0.72;
       float ringPhase = fract(shoreDist * 0.52 - uTime * 0.40);
-      float ringLine = 1.0 - smoothstep(0.08, 0.18, abs(ringPhase - 0.5));
-      float ringBreak = smoothstep(0.38, 0.58, noise(vWorldPos.xz * 0.42 + uTime * 0.1));
-      float shoreDashed = ringLine * ringBreak * smoothstep(1.0, 1.3, shoreDist) * (1.0 - smoothstep(2.4, 2.9, shoreDist));
+      float ringLine = 1.0 - smoothstep(0.08, 0.20, abs(ringPhase - 0.5));
+      float ringBreak = smoothstep(0.42, 0.64, noise(vWorldPos.xz * 0.48 + uTime * 0.1));
+      float shoreDashed = ringLine * ringBreak * smoothstep(1.0, 1.35, shoreDist) * (1.0 - smoothstep(2.3, 2.9, shoreDist)) * 0.65;
 
       float pierFoam = 0.0;
       for (int i = 0; i < 16; i++) {
         float pd = length(vWorldPos.xz - uPiers[i]);
-        float pSolid = 1.0 - smoothstep(1.7, 2.2, pd + (nFoam - 0.5) * 0.3);
-        float pRing = (1.0 - smoothstep(0.10, 0.22, abs(pd - (2.7 + fract(uTime * 0.4) * 0.6)))) * ringBreak;
-        pierFoam = max(pierFoam, max(pSolid, pRing * 0.75));
+        float pWarp = (nFoam - 0.5) * 0.95;
+        float pSolid = (1.0 - smoothstep(1.65, 2.45, pd + pWarp)) * 0.45;
+        float pRing = (1.0 - smoothstep(0.12, 0.34, abs(pd + pWarp * 0.45 - (2.6 + fract(uTime * 0.36) * 0.6)))) * ringBreak * 0.4;
+        pierFoam = max(pierFoam, max(pSolid, pRing) * 0.36);
       }
 
-      // 太阳镜面走廊离散星点波光（雨天和夜晚自动隐去）
+      // 太阳镜面收窄走廊：细腻零星闪烁波光（告别大面积硬白斑块）
       vec3 sunDir = normalize(uSunDir);
       vec3 halfVec = normalize(sunDir + viewDir);
       float ndh = max(dot(normal, halfVec), 0.0);
-      float corridor = pow(ndh, 16.0);
-      float glints = noise(vWorldPos.xz * 1.5 + vec2(uTime * 0.8, -uTime * 0.6))
-                   * noise(vWorldPos.xz * 2.1 - vec2(uTime * 0.6, uTime * 0.9));
-      float sparkle = smoothstep(0.36, 0.46, glints) * corridor * 1.35 * (1.0 - uNightFactor * 0.9) * (1.0 - uRainFactor * 0.92);
+      float corridor = pow(ndh, 58.0);
+      float glints = noise(vWorldPos.xz * 3.8 + vec2(uTime * 0.85, -uTime * 0.65))
+                   * noise(vWorldPos.xz * 5.2 - vec2(uTime * 0.6, uTime * 0.95));
+      float sparkle = smoothstep(0.42, 0.60, glints) * corridor * 0.95 * (1.0 - uNightFactor * 0.9) * (1.0 - uRainFactor * 0.92);
       color += uSunColor * sparkle;
+
+      // 飘动白云在湖面投下的淡淡移动云影（与草地云影同频同向）
+      float cloudFbm = fbm(vWorldPos.xz * 0.0052 - vec2(uTime * 0.022, uTime * 0.009));
+      float cloudShadow = smoothstep(0.50, 0.70, cloudFbm) * (1.0 - uNightFactor) * (1.0 - uRainFactor * 0.85) * (1.0 - uSunsetFactor * 0.45);
+      color *= mix(vec3(1.0), vec3(0.76, 0.86, 0.98), cloudShadow * 0.36);
 
       // 夜间：喷泉水下彩光 + 11 截游龙竹筏暖金碎光倒影
       if (uNightFactor > 0.05) {
@@ -304,9 +302,9 @@ export function createLonghuWater(options: LakeWaterOptions): LakeWaterHandle {
         }
       }
 
-      // 船头劈波向斜后方两侧展开的 Kelvin V 字形白色卡通尾波（严禁圆形落水纹）
+      // 船头劈波向斜后方扩散的自然流动泡沫尾迹（双层 FBM 噪声打散 + 船尾淡拖痕，告别生硬直线白杠）
       float wakeFoam = 0.0;
-      for (int k = 0; k < 5; k++) {
+      for (int k = 0; k < 8; k++) {
         vec4 bw = uBoatWakes[k];
         if (dot(bw.zw, bw.zw) < 0.1) continue;
         vec2 fwd = normalize(bw.zw);
@@ -314,16 +312,17 @@ export function createLonghuWater(options: LakeWaterOptions): LakeWaterHandle {
         vec2 rel = vWorldPos.xz - bw.xy;
         float behind = -dot(rel, fwd);
         float side = abs(dot(rel, right));
-        if (behind > -0.6 && behind < 24.0 && side < 13.0) {
-          float armSide = 0.45 + max(behind, 0.0) * 0.40;
+        if (behind > -0.4 && behind < 22.0 && side < 11.0) {
+          float armSide = 0.35 + max(behind, 0.0) * 0.34;
+          float armWidth = 0.28 + max(behind, 0.0) * 0.15;
           float distFromArm = abs(side - armSide);
-          float bowFade = smoothstep(-0.5, 1.0, behind);
-          float tailFade = exp(-max(behind, 0.0) * 0.095);
-          float vWave = sin((side - max(behind, 0.0) * 0.40) * 4.0 - uTime * 5.6);
-          float vArmEnv = exp(-distFromArm * 1.25) * bowFade * tailFade;
-          float armLine = smoothstep(0.28, 0.55, (vWave * 0.5 + 0.5) * vArmEnv * 1.35);
-          float bowLine = smoothstep(0.32, 0.58, exp(-distFromArm * 2.2) * exp(-max(behind, 0.0) * 0.24) * bowFade);
-          wakeFoam = max(wakeFoam, max(armLine, bowLine));
+          float bowFade = smoothstep(-0.4, 0.9, behind);
+          float tailFade = exp(-max(behind, 0.0) * 0.115);
+          float wNoise = fbm(vec2(side * 1.15 - uTime * 1.35, behind * 0.52 - uTime * 1.85));
+          float armMask = exp(-(distFromArm * distFromArm) / max(0.08, armWidth * armWidth));
+          float vFoam = armMask * smoothstep(0.26, 0.82, wNoise) * bowFade * tailFade * 0.52;
+          float sternWash = exp(-side * 1.7) * bowFade * tailFade * smoothstep(0.32, 0.85, wNoise) * 0.22;
+          wakeFoam = max(wakeFoam, min(0.46, max(vFoam, sternWash)));
         }
       }
 
@@ -356,9 +355,9 @@ export function createLonghuWater(options: LakeWaterOptions): LakeWaterHandle {
       float winterFrost = uWinterFactor * (1.0 - smoothstep(1.6, 3.8, shoreDist + (nFoam - 0.5) * 0.8)) * 0.38;
 
       float totalWhite = clamp(
-        max(max(shoreSolid, shoreDashed * 0.85), max(pierFoam, wakeFoam)) + handLines + rainRipple + winterFrost,
+        max(max(shoreSolid, shoreDashed), max(pierFoam, wakeFoam)) + rainRipple + winterFrost,
         0.0,
-        0.92
+        0.86
       );
       vec3 foamCol = mix(vec3(0.95, 0.98, 0.99), vec3(0.58, 0.75, 0.92), uNightFactor);
       color = mix(color, foamCol, totalWhite);
@@ -367,7 +366,8 @@ export function createLonghuWater(options: LakeWaterOptions): LakeWaterHandle {
       float fogFactor = 1.0 - exp(-pow(camDist * uFogDensity, 2.0));
       color = mix(color, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
-      float alpha = mix(0.84, 0.98, clamp(smoothstep(0.0, 3.5, shoreDist) * 0.75 + fresnel * 0.35, 0.0, 1.0));
+      // 浅至中浅水域保持清透，可隐约透视水下游鱼
+      float alpha = mix(0.62, 0.91, clamp(smoothstep(0.0, 9.5, shoreDist) * 0.72 + fresnel * 0.32, 0.0, 1.0));
       gl_FragColor = vec4(color, alpha);
     }
   `;
@@ -436,7 +436,7 @@ export function createLonghuWater(options: LakeWaterOptions): LakeWaterHandle {
         }
       }
       if (boatWakes) {
-        for (let i = 0; i < 5; i++) {
+        for (let i = 0; i < 8; i++) {
           if (i < boatWakes.length) uniforms.uBoatWakes.value[i].copy(boatWakes[i]);
           else uniforms.uBoatWakes.value[i].set(0, 0, 0, 0);
         }

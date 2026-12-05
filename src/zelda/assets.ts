@@ -196,6 +196,9 @@ export function loadZeldaAsset(
       const nightMats: THREE.MeshToonMaterial[] = [];
 
       wrapper.traverse((child) => {
+        if (name === 'admin_center') {
+          child.layers.set(1);
+        }
         if (!(child instanceof THREE.Mesh)) return;
         child.castShadow = true;
         child.receiveShadow = true;
@@ -219,6 +222,7 @@ export function loadZeldaAsset(
               aoMapIntensity: 0.72,
               rim: 0.85,
               roofMask: true,
+              warmCool: true,
             });
             nightMats.push(m);
             return m;
@@ -230,6 +234,7 @@ export function loadZeldaAsset(
               aoMap: aoTex,
               rim: 0.0,
               roofMask: false,
+              warmCool: false,
             });
           }
 
@@ -256,8 +261,9 @@ export function loadZeldaAsset(
             aoMapIntensity: 0.78,
             emissive: shouldGlow ? glowCol : '#000000',
             emissiveIntensity: 0,
-            rim: isDragonPart ? 1.1 : 0.9,
+            rim: isDragonPart ? 1.1 : 0.72,
             roofMask: !isDragonPart,
+            warmCool: true,
           });
           if (shouldGlow) nightMats.push(m);
           return m;
@@ -273,4 +279,81 @@ export function loadZeldaAsset(
     .catch((err) => {
       console.warn(`[ZeldaAssets] Fallback active for ${name}:`, err);
     });
+}
+
+const cc0Cache = new Map<string, Promise<THREE.Group | null>>();
+
+export interface CC0AssetOptions {
+  warmTint?: THREE.ColorRepresentation;
+}
+
+/**
+ * 加载 public/assets/ 下的 CC0 .glb 模型，自动居中落地、赋暖光冷影配色并放入 Layer 1
+ */
+export function loadCC0GlbTemplate(
+  relativeAssetPath: string,
+  options: CC0AssetOptions = {}
+): Promise<THREE.Group | null> {
+  const cacheKey = `${relativeAssetPath}|${options.warmTint ? String(options.warmTint) : 'default'}`;
+  const existing = cc0Cache.get(cacheKey);
+  if (existing) return existing;
+
+  const base = import.meta.env.BASE_URL.endsWith('/')
+    ? import.meta.env.BASE_URL
+    : `${import.meta.env.BASE_URL}/`;
+  const url = `${base}assets/${relativeAssetPath.replace(/^\/+/, '')}`;
+  const warmCol = options.warmTint ? new THREE.Color(options.warmTint) : new THREE.Color('#f4e8d2');
+
+  const promise = gltfLoader
+    .loadAsync(url)
+    .then((gltf) => {
+      const model = gltf.scene;
+      const box = new THREE.Box3().setFromObject(model);
+      const center = new THREE.Vector3();
+      box.getCenter(center);
+
+      const wrapper = new THREE.Group();
+      model.position.set(-center.x, -box.min.y, -center.z);
+      wrapper.add(model);
+
+      wrapper.traverse((child) => {
+        child.layers.set(1);
+        if (!(child instanceof THREE.Mesh)) return;
+        child.castShadow = true;
+        child.receiveShadow = true;
+
+        const srcMats = Array.isArray(child.material) ? child.material : [child.material];
+        const nextMats = srcMats.map((src) => {
+          const std = src as THREE.MeshStandardMaterial | THREE.MeshBasicMaterial | undefined;
+          const mName = (src?.name ?? '').toLowerCase();
+          const color = std?.color ? std.color.clone() : new THREE.Color('#efe4cf');
+          if (relativeAssetPath.startsWith('city/')) {
+            const isGlass = mName.includes('glass') || mName.includes('window');
+            // 保持高明度轻盈外墙与清透天空蓝玻璃，避免过度变暗
+            color.lerp(isGlass ? new THREE.Color('#7ab0db') : warmCol, isGlass ? 0.32 : 0.38);
+          }
+          const map = std && 'map' in std ? std.map ?? null : null;
+          const vCol = Boolean(child.geometry.attributes.color);
+          return toonMat({
+            color,
+            map,
+            vertexColors: vCol,
+            rim: 0.45,
+            roofMask: false,
+            snow: true,
+            warmCool: true,
+          });
+        });
+        child.material = Array.isArray(child.material) ? nextMats : nextMats[0];
+      });
+
+      return wrapper;
+    })
+    .catch((err) => {
+      console.warn(`[CC0Assets] Failed to load ${relativeAssetPath}:`, err);
+      return null;
+    });
+
+  cc0Cache.set(cacheKey, promise);
+  return promise;
 }
