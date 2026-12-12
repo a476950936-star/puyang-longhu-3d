@@ -312,7 +312,7 @@ export interface BoatsAndDragonHandle {
   raftSegmentCount: number;
   boatCount: number;
   getDragonRaftCameraPose: (outPos: THREE.Vector3, outTarget: THREE.Vector3) => void;
-  getDragonRaftRiderPose: (outPos: THREE.Vector3) => number;
+  getDragonRaftRiderPose: (outPos: THREE.Vector3, seatSlot?: number) => number;
   getNearestRaftSegmentDistance: (x: number, z: number) => number;
   summonRaftApproachPier: () => void;
   update: (elapsed: number, dt: number, nightFactor: number, sunsetFactor: number) => void;
@@ -568,8 +568,12 @@ export function createZeldaBoatsAndDragonRaft(): BoatsAndDragonHandle {
       outTarget.set(head.x - nx * 3.5, 2.0, head.z - nz * 3.5);
       outPos.set(head.x + nx * 13.0 - nz * 11.5, 6.6, head.z + nz * 13.0 + nx * 11.5);
     },
-    getDragonRaftRiderPose(outPos: THREE.Vector3): number {
-      const seg = raftSegments[2];
+    getDragonRaftRiderPose(outPos: THREE.Vector3, seatSlot?: number): number {
+      const idx =
+        typeof seatSlot === 'number' && Number.isFinite(seatSlot)
+          ? 1 + (Math.abs(Math.floor(seatSlot)) % Math.max(1, raftSegments.length - 2))
+          : 2;
+      const seg = raftSegments[idx] ?? raftSegments[2];
       outPos.set(seg.position.x, seg.position.y + 0.32, seg.position.z);
       return seg.rotation.y;
     },

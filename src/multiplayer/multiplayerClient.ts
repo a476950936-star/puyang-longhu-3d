@@ -66,7 +66,11 @@ export type MpEventData =
       hours: number;
     }
   | { kind: 'lightshow'; index: number }
-  | { kind: 'bike_bell'; x: number; z: number };
+  | { kind: 'bike_bell'; x: number; z: number }
+  | { kind: 'highfive'; targetId: string; targetName: string; x: number; y: number; z: number }
+  | { kind: 'rally'; x: number; y: number; z: number; placeName: string }
+  | { kind: 'countdown_fw'; x: number; y: number; z: number; placeName: string }
+  | { kind: 'catch'; category: 'fish' | 'cicada'; name: string; rarity: string };
 
 export interface RemotePeerSummary {
   id: string;
@@ -79,6 +83,9 @@ export interface RemotePeerSummary {
   act: HeroAnimState;
   bk?: DrivableBoatKind;
   fl?: boolean;
+  fc: number;
+  cc: number;
+  hf: number;
   lastSeenMs: number;
 }
 
@@ -97,6 +104,7 @@ export interface MultiplayerSnapshot {
   selfId: string;
   selfName: string;
   selfColorIdx: number;
+  selfHighFives: number;
   roomId: string;
   roomLabel: string;
   roomShortLabel: string;
@@ -115,6 +123,9 @@ export interface LocalTickPose {
   act: HeroAnimState;
   bk?: DrivableBoatKind;
   fl?: boolean;
+  fc?: number;
+  cc?: number;
+  hf?: number;
 }
 
 export interface MultiplayerHandlers {
@@ -141,6 +152,9 @@ type WireMessage =
       act: HeroAnimState;
       bk?: DrivableBoatKind;
       fl?: 1;
+      fc?: number;
+      cc?: number;
+      hf?: number;
     }
   | { t: 'c'; id: string; seq: number; n: string; c: number; m: string }
   | { t: 'e'; id: string; seq: number; n: string; c: number; em: MpEmoteId }
@@ -148,6 +162,7 @@ type WireMessage =
   | { t: 'l'; id: string; seq?: number };
 
 const PROFILE_STORAGE_KEY = 'puyang_longhu_mp_profile_v1';
+const HIGHFIVE_STORAGE_KEY = 'puyang_longhu_highfive_v1';
 const DEFAULT_ROOM_ID = 'longhu-plaza';
 const PEER_TIMEOUT_MS = 12000;
 const DEDUP_MAX = 200;
@@ -223,6 +238,25 @@ function saveProfile(name: string, colorIdx: number): void {
   }
 }
 
+function loadHighFiveCount(): number {
+  try {
+    const raw = localStorage.getItem(HIGHFIVE_STORAGE_KEY);
+    if (!raw) return 0;
+    const n = parseInt(raw, 10);
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveHighFiveCount(count: number): void {
+  try {
+    localStorage.setItem(HIGHFIVE_STORAGE_KEY, String(count));
+  } catch {
+    // ignore
+  }
+}
+
 export function getRoomDisplayLabels(roomId: string): { label: string; shortLabel: string } {
   const preset = MP_ROOM_PRESETS.find((r) => r.id === roomId);
   if (preset) return { label: preset.name, shortLabel: preset.shortName };
@@ -239,6 +273,7 @@ export class MultiplayerClient {
   public readonly selfId = generateRandomId(8);
   private selfName: string;
   private selfColorIdx: number;
+  private selfHighFives = loadHighFiveCount();
   private roomId: string;
   private enabled = true;
 
@@ -377,6 +412,18 @@ export class MultiplayerClient {
     this.emitSnapshot();
   }
 
+  public getHighFiveCount(): number {
+    return this.selfHighFives;
+  }
+
+  public incrementHighFiveCount(): number {
+    this.selfHighFives += 1;
+    saveHighFiveCount(this.selfHighFives);
+    this.forceBroadcastNext = true;
+    this.emitSnapshot();
+    return this.selfHighFives;
+  }
+
   public getInviteUrl(): string {
     const url = new URL(window.location.href);
     url.searchParams.set('room', this.roomId);
@@ -390,6 +437,7 @@ export class MultiplayerClient {
       selfId: this.selfId,
       selfName: this.selfName,
       selfColorIdx: this.selfColorIdx,
+      selfHighFives: this.selfHighFives,
       roomId: this.roomId,
       roomLabel: labels.label,
       roomShortLabel: labels.shortLabel,
@@ -416,7 +464,10 @@ export class MultiplayerClient {
       Math.abs(pose.yaw - this.lastSentPose.yaw) > 0.04 ||
       pose.act !== this.lastSentPose.act ||
       pose.bk !== this.lastSentPose.bk ||
-      Boolean(pose.fl) !== Boolean(this.lastSentPose.fl);
+      Boolean(pose.fl) !== Boolean(this.lastSentPose.fl) ||
+      (pose.fc ?? 0) !== (this.lastSentPose.fc ?? 0) ||
+      (pose.cc ?? 0) !== (this.lastSentPose.cc ?? 0) ||
+      (pose.hf ?? 0) !== (this.lastSentPose.hf ?? 0);
 
     const intervalMs = moved ? 100 : 2500;
     if (!this.forceBroadcastNext && now - this.lastSentTimeMs < intervalMs) {
@@ -441,6 +492,9 @@ export class MultiplayerClient {
     };
     if (pose.bk && pose.act === 'row') msg.bk = pose.bk;
     if (pose.fl) msg.fl = 1;
+    if (pose.fc) msg.fc = pose.fc;
+    if (pose.cc) msg.cc = pose.cc;
+    if (pose.hf) msg.hf = pose.hf;
 
     this.transmit(msg);
   }
@@ -589,7 +643,11 @@ export class MultiplayerClient {
       }
       this.lastStateSeq.set(msg.id, msg.seq);
 
-      const isNew = !this.peers.has(msg.id);
+      const prevPeer = this.peers.get(msg.id);
+      const isNew = !prevPeer;
+      const fc = typeof msg.fc === 'number' && Number.isFinite(msg.fc) ? Math.max(0, Math.floor(msg.fc)) : 0;
+      const cc = typeof msg.cc === 'number' && Number.isFinite(msg.cc) ? Math.max(0, Math.floor(msg.cc)) : 0;
+      const hf = typeof msg.hf === 'number' && Number.isFinite(msg.hf) ? Math.max(0, Math.floor(msg.hf)) : 0;
       const summary: RemotePeerSummary = {
         id: msg.id,
         name: sanitizeNickname(msg.n || '旅人'),
@@ -602,14 +660,26 @@ export class MultiplayerClient {
         act: msg.act || 'run',
         bk: msg.bk,
         fl: msg.fl === 1,
+        fc,
+        cc,
+        hf,
         lastSeenMs: now,
       };
+      const metaChanged =
+        !prevPeer ||
+        prevPeer.name !== summary.name ||
+        prevPeer.colorIdx !== summary.colorIdx ||
+        prevPeer.fc !== summary.fc ||
+        prevPeer.cc !== summary.cc ||
+        prevPeer.hf !== summary.hf;
       this.peers.set(msg.id, summary);
       this.handlers.onPeerState?.(summary, isNew);
 
       if (isNew) {
         this.forceBroadcastNext = true;
         this.pushSystemFeed(`${summary.name} 来到了龙湖`);
+        this.emitSnapshot();
+      } else if (metaChanged) {
         this.emitSnapshot();
       }
       return;

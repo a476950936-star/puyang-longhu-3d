@@ -37,10 +37,20 @@ export interface FishCatchItem {
   color: string;
 }
 
+export interface NearbyPeerHint {
+  id: string;
+  name: string;
+  dist: number;
+  x: number;
+  y: number;
+  z: number;
+}
+
 export interface PlayerContextAction {
   id:
     | 'fish'
     | 'catch_cicada'
+    | 'highfive'
     | 'board_rowboat'
     | 'disembark'
     | 'ferry'
@@ -215,7 +225,11 @@ export class PlayerController {
     onFirework?: (pos: THREE.Vector3, style: FireworkStyle) => void;
     onFireworkShow?: (pos: THREE.Vector3) => void;
     onBikeBell?: (pos: THREE.Vector3) => void;
+    onHighFivePeer?: (peer: NearbyPeerHint) => void;
+    onFishCatch?: (fish: FishCatchItem) => void;
   } | null = null;
+  private dragonSeatSlot = 1;
+  private nearestPeer: NearbyPeerHint | null = null;
 
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
   private readonly onKeyUpBound: (e: KeyboardEvent) => void;
@@ -329,6 +343,8 @@ export class PlayerController {
         this.triggerFirework();
       } else if (code === 'KeyR') {
         this.triggerFireworkShow();
+      } else if (code === 'KeyV') {
+        this.triggerHighFive();
       }
     };
     this.onKeyUpBound = (e: KeyboardEvent) => {
@@ -365,8 +381,30 @@ export class PlayerController {
     onFirework?: (pos: THREE.Vector3, style: FireworkStyle) => void;
     onFireworkShow?: (pos: THREE.Vector3) => void;
     onBikeBell?: (pos: THREE.Vector3) => void;
+    onHighFivePeer?: (peer: NearbyPeerHint) => void;
+    onFishCatch?: (fish: FishCatchItem) => void;
   }): void {
     this.mpEventHandlers = handlers;
+  }
+
+  public setDragonSeatSlot(slot: number): void {
+    this.dragonSeatSlot = Math.abs(Math.floor(slot)) % 9;
+  }
+
+  public setNearestPeerHint(peer: NearbyPeerHint | null): void {
+    this.nearestPeer = peer;
+  }
+
+  public triggerHighFive(): boolean {
+    if (!this.nearestPeer) return false;
+    const dx = this.nearestPeer.x - this.position.x;
+    const dz = this.nearestPeer.z - this.position.z;
+    if (Math.hypot(dx, dz) > 0.15 && this.activity === 'run') {
+      this.yaw = Math.atan2(dx, dz);
+    }
+    this.triggerSocialEmote('highfive');
+    this.mpEventHandlers?.onHighFivePeer?.(this.nearestPeer);
+    return true;
   }
 
   public getYaw(): number {
@@ -380,9 +418,18 @@ export class PlayerController {
     return this.activity;
   }
 
-  public triggerSocialEmote(emote: 'wave' | 'cheer'): void {
-    if (emote === 'wave') this.waveTimer = 2.2;
-    else this.celebrateTimer = Math.max(this.celebrateTimer, 2.0);
+  public triggerSocialEmote(emote: 'wave' | 'cheer' | 'highfive'): void {
+    if (emote === 'wave') {
+      this.waveTimer = 2.2;
+    } else if (emote === 'highfive') {
+      this.celebrateTimer = Math.max(this.celebrateTimer, 1.85);
+      if (this.activity === 'run' && this.grounded) {
+        this.velocityY = 6.2;
+        this.grounded = false;
+      }
+    } else {
+      this.celebrateTimer = Math.max(this.celebrateTimer, 2.0);
+    }
   }
 
   public teleportNear(tx: number, tz: number): void {
@@ -979,6 +1026,7 @@ export class PlayerController {
       this.fishTimer = 2.6;
       this.celebrateTimer = 1.4;
       this.audioRef?.playCatchChime();
+      this.mpEventHandlers?.onFishCatch?.(fish);
       this.bobberMesh.visible = false;
       this.fishingLine.visible = false;
       this.hero.rodGroup.visible = false;
@@ -1387,7 +1435,7 @@ export class PlayerController {
         }
       }
     } else if (this.activity === 'ride_dragon') {
-      const rYaw = this.boats.getDragonRaftRiderPose(this.tmpVec);
+      const rYaw = this.boats.getDragonRaftRiderPose(this.tmpVec, this.dragonSeatSlot);
       this.position.copy(this.tmpVec);
       this.yaw = rYaw;
     } else if (this.activity === 'fish') {
@@ -1518,6 +1566,14 @@ export class PlayerController {
     } else if (this.activity === 'row' || this.activity === 'ferry' || this.activity === 'ride_dragon') {
       actions.push({ id: 'disembark', keyHint: 'F', label: getShoreSignedDistance(px, pz) > -9.0 ? '靠岸下船' : '跳入湖中' });
     } else {
+      if (this.nearestPeer && this.nearestPeer.dist <= 6.8) {
+        actions.push({
+          id: 'highfive',
+          keyHint: 'V',
+          label: `🤝 与「${this.nearestPeer.name}」击掌`,
+          highlight: true,
+        });
+      }
       if (this.activity === 'run') {
         const catchable = this.cicadaHunt.getNearestCatchable(this.position, this.yaw);
         if (catchable && (catchable.illuminated || catchable.distance <= 3.8)) {

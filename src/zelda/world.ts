@@ -29,6 +29,7 @@ import { createCicadaHuntSystem, type CicadaHuntHandle } from './cicadaHunt';
 import { FireworkSystem } from './fireworks';
 import { PlayerController } from './player';
 import { RemotePlayersManager } from './remotePlayers';
+import { SocialFxSystem } from './socialFx';
 
 export interface LonghuWorldModule {
   readonly id: number;
@@ -50,6 +51,7 @@ export interface LonghuWorldModule {
   readonly lanterns: LanternSystemHandle;
   readonly cicadaHunt: CicadaHuntHandle;
   readonly remotePlayers: RemotePlayersManager;
+  readonly socialFx: SocialFxSystem;
   readonly cinemaArc: {
     startPos: THREE.Vector3;
     endPos: THREE.Vector3;
@@ -138,6 +140,9 @@ export function createLonghuWorld(): LonghuWorldModule {
   const remotePlayers = new RemotePlayersManager();
   root.add(remotePlayers.group);
 
+  const socialFx = new SocialFxSystem();
+  root.add(socialFx.group);
+
   const lastCamPos = CAMERA_PRESETS[0].pos.clone();
   const southResCount = getAllUrbanBuildingSpecs().filter((b) => b.z > 132).length;
 
@@ -159,6 +164,7 @@ export function createLonghuWorld(): LonghuWorldModule {
       ...seasonalEffects.aoSkipObjects,
       ...cicadaHunt.aoSkipObjects,
       ...remotePlayers.aoSkipObjects,
+      ...socialFx.aoSkipObjects,
     ],
     presets: CAMERA_PRESETS,
     defaultCameraPos: CAMERA_PRESETS[0].pos.clone(),
@@ -171,6 +177,7 @@ export function createLonghuWorld(): LonghuWorldModule {
     lanterns,
     cicadaHunt,
     remotePlayers,
+    socialFx,
     cinemaArc: {
       startPos: new THREE.Vector3(-290, 80, 22),
       endPos: new THREE.Vector3(340, 82, 24),
@@ -228,6 +235,7 @@ export function createLonghuWorld(): LonghuWorldModule {
       seasonalEffects.update(elapsed, dt, tod, season);
       npcs.update(elapsed, dt, tod.nightFactor, rainFactor);
       remotePlayers.update(dt, elapsed, tod.nightFactor);
+      socialFx.update(dt, elapsed);
     },
     preRender(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
       lastCamPos.copy(camera.position);

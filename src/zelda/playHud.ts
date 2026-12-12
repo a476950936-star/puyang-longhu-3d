@@ -144,7 +144,7 @@ export class PlayHud {
 
     const hintLine = document.createElement('div');
     hintLine.className = 'play-hint-line';
-    hintLine.textContent = 'WASD 移动 · Space 跳 · F 互动(单车/船/游龙/捉金蝉/钓鱼) · L 手电筒 · C 喂鱼鸟 · 点烟花立刻燃放';
+    hintLine.textContent = 'WASD 移动 · Space 跳 · F 互动(单车/船/游龙/捉金蝉/钓鱼) · V 好友击掌 · L 手电 · C 喂鱼鸟 · Y 聊天';
 
     actionWrap.append(this.contextRow, fwRow, hintLine);
     this.root.appendChild(actionWrap);

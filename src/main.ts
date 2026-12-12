@@ -2,7 +2,7 @@ import './styles.css';
 import * as THREE from 'three';
 import { TimeOfDaySystem, type ShadowResolution } from './zelda/sky';
 import { RainWeatherSystem } from './zelda/rain';
-import { SeasonSystem, parseSeasonId, type SeasonId } from './zelda/season';
+import { SeasonSystem, SEASON_LABELS, parseSeasonId, type SeasonId } from './zelda/season';
 import { PostProcessingPipeline } from './zelda/postfx';
 import { AmbientAudioController } from './core/ambientAudio';
 import { createLonghuWorld } from './zelda/world';
@@ -14,6 +14,7 @@ import { LandscapeVideoRecorder } from './camera/videoRecorder';
 import { RightControlDock, type DockSection, type QualityTier } from './ui/rightDock';
 import { LanternModal } from './ui/lanternModal';
 import { MultiplayerPanel } from './ui/multiplayerPanel';
+import { PostcardModal } from './ui/postcardModal';
 import { HERO_PALETTES, MP_EMOTES, MultiplayerClient, type MpEmoteId } from './multiplayer/multiplayerClient';
 import { decodeLanternsFromParam, type LanternKind, type LanternStyleIndex } from './zelda/lanterns';
 import { FIREWORK_STYLE_LABELS } from './zelda/fireworks';
@@ -292,6 +293,13 @@ function bootstrap(): void {
     onBikeBell(pos) {
       multiplayer.sendEvent({ kind: 'bike_bell', x: pos.x, z: pos.z });
     },
+    onHighFivePeer(peer) {
+      executeLocalHighFive(peer.id, peer.name, peer.x, peer.y, peer.z);
+    },
+    onFishCatch(fish) {
+      multiplayer.sendEvent({ kind: 'catch', category: 'fish', name: fish.name, rarity: fish.rarity });
+      multiplayer.pushSystemFeed(`🎣 我钓到了【${fish.rarity}】${fish.name}！`);
+    },
   });
 
   function toggleFlashlightHunt(forceOn?: boolean): void {
@@ -331,6 +339,8 @@ function bootstrap(): void {
   longhuScene.player.setFlashlightToggleHandler(() => toggleFlashlightHunt());
   longhuScene.player.setCicadaCatchHandler((res) => {
     playHud.showNotice(`🪲 【${res.tier.rarity}】捉到一只 ${res.tier.name}！（累计 ${res.totalCaught} 只）`);
+    multiplayer.sendEvent({ kind: 'catch', category: 'cicada', name: res.tier.name, rarity: res.tier.rarity });
+    multiplayer.pushSystemFeed(`🪲 我照到了【${res.tier.rarity}】${res.tier.name}！`);
     playHud.sync(longhuScene.player.getSnapshot());
   });
 
@@ -487,10 +497,101 @@ function bootstrap(): void {
     }
   });
 
-  // 7. 游玩 HUD、无人机取景 HUD、祈愿放灯弹窗、多人联机面板与右侧悬浮操控栏
+  // 7. 游玩 HUD、无人机取景 HUD、祈愿放灯弹窗、多人联机面板、打卡明信片与右侧悬浮操控栏
   const appEl = document.getElementById('app')!;
   let multiplayerPanel!: MultiplayerPanel;
   let rightDock!: RightControlDock;
+  let pendingPostcardCapture = false;
+  const tmpFxPos = new THREE.Vector3();
+
+  function formatHoursLabel(hours: number): string {
+    const norm = ((hours % 24) + 24) % 24;
+    const h = Math.floor(norm);
+    const m = Math.floor((norm - h) * 60);
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
+
+  function hashSeatSlot(id: string): number {
+    let h = 0;
+    for (let i = 0; i < id.length; i++) {
+      h = (h * 31 + id.charCodeAt(i)) | 0;
+    }
+    return Math.abs(h) % 9;
+  }
+
+  function executeLocalHighFive(targetId: string, targetName: string, tx: number, ty: number, tz: number): void {
+    const myPos = longhuScene.player.position;
+    const mx = (myPos.x + tx) * 0.5;
+    const my = Math.max(myPos.y, ty);
+    const mz = (myPos.z + tz) * 0.5;
+    tmpFxPos.set(mx, my, mz);
+    longhuScene.socialFx.spawnHighFiveBurst(tmpFxPos);
+    longhuScene.remotePlayers.triggerPeerEmote(targetId, 'cheer');
+    longhuScene.remotePlayers.setPeerChat(targetId, '🤝 击掌欢呼！');
+    multiplayerPanel.showSelfBubble(`🤝 与 ${targetName} 击掌！`, 3600);
+    ambientAudio.playHighFiveChime();
+    const totalHf = multiplayer.incrementHighFiveCount();
+    multiplayer.sendEvent({ kind: 'highfive', targetId, targetName, x: mx, y: my, z: mz });
+    multiplayer.pushSystemFeed(`🤝 我与「${targetName}」击掌欢呼！（默契 ${totalHf}）`);
+    playHud.showNotice(`🤝 与「${targetName}」击掌成功！（累计默契 ${totalHf} 次）`);
+  }
+
+  function triggerLocalRally(): void {
+    const snap = longhuScene.player.getSnapshot();
+    const pos = playMode ? longhuScene.player.position : new THREE.Vector3(78, 1.3, 46);
+    const placeName = playMode ? snap.locationName : '南岸游船码头';
+    longhuScene.socialFx.spawnRallyBeacon(pos);
+    ambientAudio.playRallyHorn();
+    multiplayer.sendEvent({ kind: 'rally', x: pos.x, y: pos.y, z: pos.z, placeName });
+    multiplayer.pushSystemFeed(`📣 我在【${placeName}】升起了全房集结光柱！`);
+    multiplayerPanel.showSelfBubble(`📣 快来【${placeName}】集合！`, 4200);
+    if (playMode) playHud.showNotice(`📣 已在【${placeName}】升起冲天光柱，召唤全房旅人汇合！`);
+  }
+
+  function launchCountdownFireworkBarrage(origin: THREE.Vector3): void {
+    const styles = ['dragon', 'heart', 'peony', 'willow'] as const;
+    styles.forEach((st, idx) => {
+      const ox = (idx - 1.5) * 8.5;
+      const oz = (idx % 2 === 0 ? -1 : 1) * 5.0;
+      longhuScene.fireworks.launch(
+        new THREE.Vector3(origin.x + ox, Math.max(1.2, origin.y + 0.8), origin.z + oz),
+        st,
+        ambientAudio
+      );
+    });
+    longhuScene.fireworks.startShow(origin, ambientAudio);
+  }
+
+  function triggerLocalCountdownFireworks(): void {
+    const snap = longhuScene.player.getSnapshot();
+    const mpSnap = multiplayer.getSnapshot();
+    const origin = playMode
+      ? new THREE.Vector3(
+          longhuScene.player.position.x + Math.sin(longhuScene.player.getYaw()) * 22,
+          Math.max(1.2, longhuScene.player.position.y + 0.8),
+          longhuScene.player.position.z + Math.cos(longhuScene.player.getYaw()) * 22
+        )
+      : new THREE.Vector3(274, 1.85, -44);
+    const placeName = playMode ? snap.locationName : '生态湖心岛';
+    ambientAudio.playRallyHorn();
+    multiplayer.sendEvent({ kind: 'countdown_fw', x: origin.x, y: origin.y, z: origin.z, placeName });
+    multiplayer.pushSystemFeed(`🎇 我发起了【${placeName}】全房 3-2-1 同步烟花齐放！`);
+    multiplayerPanel.runFireworkCountdown(mpSnap.selfName, placeName, () => {
+      launchCountdownFireworkBarrage(origin);
+      longhuScene.player.triggerSocialEmote('cheer');
+    });
+  }
+
+  function warpLocalToPoint(x: number, z: number, label: string): void {
+    if (!playMode) setPlayMode(true);
+    if (droneMode) setDroneMode(false);
+    longhuScene.player.teleportNear(x, z);
+    snapThirdPersonCamera(14, 5.8);
+    syncAllDockModes();
+    playHud.sync(longhuScene.player.getSnapshot());
+    playHud.showNotice(`🎯 已汇合至【${label}】！`);
+  }
+
   const multiplayer: MultiplayerClient = new MultiplayerClient(params.get('room'), {
     onPeerState(peer, isNew) {
       longhuScene.remotePlayers.syncPeerState(peer);
@@ -541,6 +642,40 @@ function bootstrap(): void {
         if (Math.hypot(ev.x - longhuScene.player.position.x, ev.z - longhuScene.player.position.z) < 65) {
           ambientAudio.playBikeBell();
         }
+      } else if (ev.kind === 'highfive') {
+        tmpFxPos.set(ev.x, ev.y, ev.z);
+        longhuScene.socialFx.spawnHighFiveBurst(tmpFxPos);
+        longhuScene.remotePlayers.triggerPeerEmote(_peerId, 'cheer');
+        longhuScene.remotePlayers.setPeerChat(_peerId, '🤝 击掌欢呼！');
+        if (ev.targetId === multiplayer.selfId) {
+          longhuScene.player.triggerSocialEmote('highfive');
+          const totalHf = multiplayer.incrementHighFiveCount();
+          multiplayerPanel.showSelfBubble(`🤝 回应 ${peerName} 击掌！`, 3600);
+          ambientAudio.playHighFiveChime();
+          playHud.showNotice(`🤝「${peerName}」和你击掌欢呼！（默契 ${totalHf} 次）`);
+        } else {
+          ambientAudio.playSocialPing();
+        }
+        multiplayer.pushSystemFeed(`🤝 ${peerName} 与 ${ev.targetName} 击掌欢呼！`);
+      } else if (ev.kind === 'rally') {
+        tmpFxPos.set(ev.x, ev.y, ev.z);
+        longhuScene.socialFx.spawnRallyBeacon(tmpFxPos);
+        ambientAudio.playRallyHorn();
+        multiplayer.pushSystemFeed(`📣 ${peerName} 在【${ev.placeName}】发起了全房集结！`);
+        multiplayerPanel.showRallyBanner({ senderName: peerName, placeName: ev.placeName, x: ev.x, z: ev.z });
+      } else if (ev.kind === 'countdown_fw') {
+        const origin = new THREE.Vector3(ev.x, ev.y, ev.z);
+        ambientAudio.playRallyHorn();
+        multiplayer.pushSystemFeed(`🎇 ${peerName} 发起了【${ev.placeName}】全房倒计时烟花齐放！`);
+        multiplayerPanel.runFireworkCountdown(peerName, ev.placeName, () => {
+          launchCountdownFireworkBarrage(origin);
+          longhuScene.player.triggerSocialEmote('cheer');
+        });
+      } else if (ev.kind === 'catch') {
+        const icon = ev.category === 'fish' ? '🎣' : '🪲';
+        const verb = ev.category === 'fish' ? '钓到了' : '照到了';
+        multiplayer.pushSystemFeed(`${icon} ${peerName} 刚刚${verb}【${ev.rarity}】${ev.name}！`);
+        ambientAudio.playSocialPing();
       }
     },
     onChatFeedUpdated(items) {
@@ -594,19 +729,42 @@ function bootstrap(): void {
       const tx = targetPos?.x ?? peer?.x;
       const tz = targetPos?.z ?? peer?.z;
       if (typeof tx !== 'number' || typeof tz !== 'number') return;
-      if (!playMode) setPlayMode(true);
-      if (droneMode) setDroneMode(false);
-      longhuScene.player.teleportNear(tx, tz);
-      snapThirdPersonCamera(14, 5.8);
-      syncAllDockModes();
-      playHud.sync(longhuScene.player.getSnapshot());
-      if (peer) playHud.showNotice(`🎯 已来到「${peer.name}」身旁！`);
+      warpLocalToPoint(tx, tz, peer ? `${peer.name} 身旁` : '好友身旁');
+    },
+    onWarpToPoint(x, z, label) {
+      warpLocalToPoint(x, z, label);
+    },
+    onHighFivePeerById(peerId) {
+      const snap = multiplayer.getSnapshot();
+      const peer = snap.peers.find((p) => p.id === peerId);
+      if (!peer) return;
+      const pos = longhuScene.remotePlayers.getPeerPosition(peerId);
+      longhuScene.player.triggerSocialEmote('highfive');
+      executeLocalHighFive(peer.id, peer.name, pos?.x ?? peer.x, pos?.y ?? peer.y, pos?.z ?? peer.z);
+    },
+    onTriggerRally() {
+      triggerLocalRally();
+    },
+    onTriggerCountdownFireworks() {
+      triggerLocalCountdownFireworks();
+    },
+    onCapturePostcard() {
+      pendingPostcardCapture = true;
+    },
+    getSelfStats: () => {
+      const ps = longhuScene.player.getSnapshot();
+      return { fc: ps.totalFishCaught, cc: ps.cicadaCount, hf: multiplayer.getHighFiveCount() };
     },
     getSelfWorldPos: () => longhuScene.player.position,
   });
 
+  const postcardModal = new PostcardModal(appEl, {
+    onGetInviteUrl: () => multiplayer.getInviteUrl(),
+  });
+
   {
     const initMp = multiplayer.getSnapshot();
+    longhuScene.player.setDragonSeatSlot(hashSeatSlot(initMp.selfId));
     longhuScene.player.hero.setPalette(HERO_PALETTES[initMp.selfColorIdx] ?? HERO_PALETTES[0]);
     multiplayerPanel.syncSnapshot(initMp);
     multiplayerPanel.syncChatFeed(multiplayer.getChatFeed(), false);
@@ -667,6 +825,7 @@ function bootstrap(): void {
         return;
       }
       if (id === 'ferry') longhuScene.player.triggerFerry();
+      else if (id === 'highfive') longhuScene.player.triggerHighFive();
       else longhuScene.player.triggerPrimaryAction();
       syncAllDockModes();
       playHud.sync(longhuScene.player.getSnapshot());
@@ -1144,6 +1303,12 @@ function bootstrap(): void {
       refreshAoSkipObjects();
       return multiplayer.switchRoom(roomId);
     },
+    triggerHighFive: () => longhuScene.player.triggerHighFive(),
+    triggerRally: () => triggerLocalRally(),
+    triggerCountdownFireworks: () => triggerLocalCountdownFireworks(),
+    capturePostcard: () => {
+      pendingPostcardCapture = true;
+    },
     getState: () => ({
       activePreset,
       playMode,
@@ -1205,27 +1370,49 @@ function bootstrap(): void {
     }
 
     longhuScene.update(elapsed, dt, todState, rainFactor, seasonState);
-    multiplayer.tickLocalState({
-      x: longhuScene.player.position.x,
-      y: longhuScene.player.position.y,
-      z: longhuScene.player.position.z,
-      yaw: longhuScene.player.getYaw(),
-      act: longhuScene.player.getHeroAnimState(),
-      bk: longhuScene.player.getBoatKind(),
-      fl: longhuScene.player.isFlashlightOn(),
-    });
+    {
+      const ps = longhuScene.player.getSnapshot();
+      multiplayer.tickLocalState({
+        x: longhuScene.player.position.x,
+        y: longhuScene.player.position.y,
+        z: longhuScene.player.position.z,
+        yaw: longhuScene.player.getYaw(),
+        act: longhuScene.player.getHeroAnimState(),
+        bk: longhuScene.player.getBoatKind(),
+        fl: longhuScene.player.isFlashlightOn(),
+        fc: ps.totalFishCaught,
+        cc: ps.cicadaCount,
+        hf: multiplayer.getHighFiveCount(),
+      });
+    }
     ambientAudio.updateSpatial(camera.position, todState.nightFactor, rainFactor, elapsed);
     lanternModal.updateProjectedLabels(camera, longhuScene.lanterns.getFeaturedLanterns());
     {
       const mpSnap = multiplayer.getSnapshot();
+      const projectedPeers = longhuScene.remotePlayers.getProjectedPeers();
       multiplayerPanel.updateProjectedLabels(
         camera,
-        longhuScene.remotePlayers.getProjectedPeers(),
+        projectedPeers,
         longhuScene.player.position,
         mpSnap.selfName,
         mpSnap.selfColorIdx,
         playMode && mpSnap.peers.length > 0
       );
+
+      // 实时检测 6.8m 内最近好友以弹出 [V] 击掌互动按钮
+      let nearest: { id: string; name: string; dist: number; x: number; y: number; z: number } | null = null;
+      if (playMode && mpSnap.peers.length > 0) {
+        const px = longhuScene.player.position.x;
+        const pz = longhuScene.player.position.z;
+        for (let i = 0; i < mpSnap.peers.length; i++) {
+          const p = mpSnap.peers[i];
+          const d = Math.hypot(p.x - px, p.z - pz);
+          if (!nearest || d < nearest.dist) {
+            nearest = { id: p.id, name: p.name, dist: d, x: p.x, y: p.y, z: p.z };
+          }
+        }
+      }
+      longhuScene.player.setNearestPeerHint(nearest && nearest.dist <= 6.8 ? nearest : null);
     }
     if (playMode) {
       playHud.sync(longhuScene.player.getSnapshot());
@@ -1238,6 +1425,19 @@ function bootstrap(): void {
     const focusDist = camera.position.distanceTo(director.controls.target);
     postPipeline.update(focusDist, todState.nightFactor);
     postPipeline.render();
+    if (pendingPostcardCapture) {
+      pendingPostcardCapture = false;
+      const mpSnap = multiplayer.getSnapshot();
+      const pSnap = longhuScene.player.getSnapshot();
+      postcardModal.renderFromCanvas(renderer.domElement, {
+        roomLabel: mpSnap.roomLabel,
+        timeLabel: formatHoursLabel(currentHours),
+        seasonLabel: SEASON_LABELS[seasonState.activeId] ?? '夏',
+        locationName: playMode ? pSnap.locationName : '龙湖全景',
+        selfName: mpSnap.selfName,
+        companionNames: mpSnap.peers.map((p) => p.name),
+      });
+    }
     videoRecorder.captureFrame();
   }
 

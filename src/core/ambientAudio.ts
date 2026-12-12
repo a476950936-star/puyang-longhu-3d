@@ -520,6 +520,42 @@ export class AmbientAudioController {
     });
   }
 
+  /** 好友击掌欢快明朗上升和弦提示音 */
+  public playHighFiveChime(): void {
+    const ctx = this.ensureAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5].forEach((hz, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(hz, now + i * 0.055);
+      g.gain.setValueAtTime(0.055, now + i * 0.055);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.055 + 0.28);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(now + i * 0.055);
+      osc.stop(now + i * 0.055 + 0.3);
+    });
+  }
+
+  /** 全房集结号角清朗双音钟铃 */
+  public playRallyHorn(): void {
+    const ctx = this.ensureAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [440.0, 587.33, 880.0].forEach((hz, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(hz, now + i * 0.09);
+      g.gain.setValueAtTime(0.055, now + i * 0.09);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.09 + 0.45);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(now + i * 0.09);
+      osc.stop(now + i * 0.09 + 0.48);
+    });
+  }
+
   public dispose(): void {
     this.stop();
     if (this.ctx) {

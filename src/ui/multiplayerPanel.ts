@@ -20,6 +20,12 @@ export interface MultiplayerPanelCallbacks {
   onSendChat: (message: string) => void;
   onSendEmote: (emote: MpEmoteId) => void;
   onWarpToPeer: (peerId: string) => void;
+  onWarpToPoint: (x: number, z: number, label: string) => void;
+  onHighFivePeerById: (peerId: string) => void;
+  onTriggerRally: () => void;
+  onTriggerCountdownFireworks: () => void;
+  onCapturePostcard: () => void;
+  getSelfStats: () => { fc: number; cc: number; hf: number };
   getSelfWorldPos: () => THREE.Vector3;
 }
 
@@ -66,6 +72,16 @@ export class MultiplayerPanel {
   private readonly copyInviteBtn: HTMLButtonElement;
   private readonly peerListEl: HTMLDivElement;
   private copyTimer: number | null = null;
+
+  private readonly rallyBanner: HTMLDivElement;
+  private readonly rallyTextEl: HTMLSpanElement;
+  private rallyTarget: { x: number; z: number; label: string } | null = null;
+  private rallyHideTimer: number | null = null;
+
+  private readonly countdownOverlay: HTMLDivElement;
+  private readonly countdownNumEl: HTMLDivElement;
+  private readonly countdownSubEl: HTMLDivElement;
+  private countdownTimers: number[] = [];
 
   private readonly labelLayer: HTMLDivElement;
   private readonly labelPool: Array<{
@@ -159,6 +175,32 @@ export class MultiplayerPanel {
     this.chatList.className = 'mp-chat-list';
     this.chatList.setAttribute('aria-live', 'polite');
 
+    const groupActionRow = document.createElement('div');
+    groupActionRow.className = 'mp-group-action-row';
+
+    const rallyBtn = document.createElement('button');
+    rallyBtn.type = 'button';
+    rallyBtn.className = 'mp-group-btn';
+    rallyBtn.textContent = '📣 召唤集结';
+    rallyBtn.title = '在当前位置升起冲天光柱，召唤全房旅人一键汇合';
+    rallyBtn.addEventListener('click', () => this.callbacks.onTriggerRally());
+
+    const countdownBtn = document.createElement('button');
+    countdownBtn.type = 'button';
+    countdownBtn.className = 'mp-group-btn';
+    countdownBtn.textContent = '🎇 倒计时烟花';
+    countdownBtn.title = '发起全房同步 3-2-1 烟花大齐放';
+    countdownBtn.addEventListener('click', () => this.callbacks.onTriggerCountdownFireworks());
+
+    const photoBtn = document.createElement('button');
+    photoBtn.type = 'button';
+    photoBtn.className = 'mp-group-btn highlight';
+    photoBtn.textContent = '📸 同行合影';
+    photoBtn.title = '拍摄并生成濮阳龙湖 3D 同游纪念明信片';
+    photoBtn.addEventListener('click', () => this.callbacks.onCapturePostcard());
+
+    groupActionRow.append(rallyBtn, countdownBtn, photoBtn);
+
     const emoteRow = document.createElement('div');
     emoteRow.className = 'mp-emote-row';
     for (const em of MP_EMOTES) {
@@ -195,9 +237,47 @@ export class MultiplayerPanel {
     });
     inputRow.append(this.chatInput, sendBtn);
 
-    this.chatDrawer.append(chatHead, this.chatList, emoteRow, inputRow);
+    this.chatDrawer.append(chatHead, this.chatList, groupActionRow, emoteRow, inputRow);
     parent.appendChild(this.chatDrawer);
     this.applyChatCollapsedState();
+
+    // 3b. 顶部全房集结通知横幅
+    this.rallyBanner = document.createElement('div');
+    this.rallyBanner.className = 'mp-rally-banner';
+    this.rallyBanner.hidden = true;
+    this.rallyTextEl = document.createElement('span');
+    this.rallyTextEl.className = 'mp-rally-text';
+    const rallyGoBtn = document.createElement('button');
+    rallyGoBtn.type = 'button';
+    rallyGoBtn.className = 'mp-warp-btn';
+    rallyGoBtn.textContent = '🎯 一键汇合';
+    rallyGoBtn.addEventListener('click', () => {
+      if (!this.rallyTarget) return;
+      const t = this.rallyTarget;
+      this.rallyBanner.hidden = true;
+      this.callbacks.onWarpToPoint(t.x, t.z, t.label);
+    });
+    const rallyCloseBtn = document.createElement('button');
+    rallyCloseBtn.type = 'button';
+    rallyCloseBtn.className = 'mp-rally-close';
+    rallyCloseBtn.setAttribute('aria-label', '关闭集结提醒');
+    rallyCloseBtn.textContent = '×';
+    rallyCloseBtn.addEventListener('click', () => {
+      this.rallyBanner.hidden = true;
+    });
+    this.rallyBanner.append(this.rallyTextEl, rallyGoBtn, rallyCloseBtn);
+    parent.appendChild(this.rallyBanner);
+
+    // 3c. 全房同步烟花倒计时中央动效
+    this.countdownOverlay = document.createElement('div');
+    this.countdownOverlay.className = 'mp-countdown-overlay';
+    this.countdownOverlay.hidden = true;
+    this.countdownNumEl = document.createElement('div');
+    this.countdownNumEl.className = 'mp-countdown-num';
+    this.countdownSubEl = document.createElement('div');
+    this.countdownSubEl.className = 'mp-countdown-sub';
+    this.countdownOverlay.append(this.countdownNumEl, this.countdownSubEl);
+    parent.appendChild(this.countdownOverlay);
 
     // 4. 原生 <dialog closedby="any"> 多人房间与形象弹窗
     this.dialog = document.createElement('dialog');
@@ -367,7 +447,7 @@ export class MultiplayerPanel {
     peersSec.className = 'mp-dlg-section';
     const peersLabel = document.createElement('div');
     peersLabel.className = 'mp-sec-label';
-    peersLabel.textContent = '当前房间在线旅人';
+    peersLabel.textContent = '🏆 本房同游小擂台（钓鱼 · 照金蝉 · 击掌默契）';
 
     this.peerListEl = document.createElement('div');
     this.peerListEl.className = 'mp-peer-list';
@@ -412,6 +492,43 @@ export class MultiplayerPanel {
   public showSelfBubble(text: string, durationMs = 4500): void {
     this.selfBubbleText = text;
     this.selfBubbleUntil = performance.now() + durationMs;
+  }
+
+  public showRallyBanner(opts: { senderName: string; placeName: string; x: number; z: number }): void {
+    this.rallyTarget = { x: opts.x, z: opts.z, label: `${opts.senderName} · ${opts.placeName}` };
+    this.rallyTextEl.textContent = `📣「${opts.senderName}」在【${opts.placeName}】发起了全房集结！`;
+    this.rallyBanner.hidden = false;
+    if (this.rallyHideTimer !== null) window.clearTimeout(this.rallyHideTimer);
+    this.rallyHideTimer = window.setTimeout(() => {
+      this.rallyBanner.hidden = true;
+    }, 16000);
+  }
+
+  public runFireworkCountdown(senderName: string, placeName: string, onFire: () => void): void {
+    this.countdownTimers.forEach((id) => window.clearTimeout(id));
+    this.countdownTimers = [];
+    this.countdownOverlay.hidden = false;
+    const steps: Array<{ delay: number; num: string; sub: string; fire?: boolean }> = [
+      { delay: 0, num: '3', sub: `🎇「${senderName}」邀请全房在【${placeName}】齐放烟花` },
+      { delay: 950, num: '2', sub: '抬头望向龙湖夜空，准备欢呼…' },
+      { delay: 1900, num: '1', sub: '即将绽放！' },
+      { delay: 2850, num: '🎆', sub: '龙湖烟花全房齐放！', fire: true },
+    ];
+    for (const s of steps) {
+      const tid = window.setTimeout(() => {
+        this.countdownNumEl.textContent = s.num;
+        this.countdownSubEl.textContent = s.sub;
+        this.countdownNumEl.classList.remove('pop');
+        void this.countdownNumEl.offsetWidth;
+        this.countdownNumEl.classList.add('pop');
+        if (s.fire) onFire();
+      }, s.delay);
+      this.countdownTimers.push(tid);
+    }
+    const hideTid = window.setTimeout(() => {
+      this.countdownOverlay.hidden = true;
+    }, 4300);
+    this.countdownTimers.push(hideTid);
   }
 
   private async copyInvite(): Promise<void> {
@@ -494,30 +611,58 @@ export class MultiplayerPanel {
 
   private renderPeerList(snap: MultiplayerSnapshot): void {
     this.peerListEl.innerHTML = '';
-    const selfPal = HERO_PALETTES[snap.selfColorIdx] ?? HERO_PALETTES[0];
-    const selfRow = document.createElement('div');
-    selfRow.className = 'mp-peer-row self';
-    selfRow.innerHTML = `
-      <span class="mp-peer-dot" style="background:${selfPal.swatch}"></span>
-      <span class="mp-peer-name">${this.escapeHtml(snap.selfName)} <em>(我)</em></span>
-      <span class="mp-peer-meta">当前房内</span>
-    `;
-    this.peerListEl.appendChild(selfRow);
-
-    if (snap.peers.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'mp-peer-empty';
-      empty.textContent = '暂无其他旅人，可复制上方链接邀请好友，或新开浏览器标签页测试同游';
-      this.peerListEl.appendChild(empty);
-      return;
-    }
-
+    const selfStats = this.callbacks.getSelfStats();
     const selfPos = this.callbacks.getSelfWorldPos();
-    snap.peers.forEach((peer: RemotePeerSummary) => {
-      const pal = HERO_PALETTES[peer.colorIdx] ?? HERO_PALETTES[0];
-      const dist = Math.round(Math.hypot(peer.x - selfPos.x, peer.z - selfPos.z));
+
+    type BoardEntry = {
+      id: string;
+      name: string;
+      colorIdx: number;
+      isSelf: boolean;
+      actLabel: string;
+      dist: number;
+      fc: number;
+      cc: number;
+      hf: number;
+      score: number;
+    };
+
+    const entries: BoardEntry[] = [
+      {
+        id: snap.selfId,
+        name: snap.selfName,
+        colorIdx: snap.selfColorIdx,
+        isSelf: true,
+        actLabel: '当前房内',
+        dist: 0,
+        fc: selfStats.fc,
+        cc: selfStats.cc,
+        hf: selfStats.hf,
+        score: selfStats.fc + selfStats.cc + selfStats.hf * 2,
+      },
+      ...snap.peers.map((peer: RemotePeerSummary) => ({
+        id: peer.id,
+        name: peer.name,
+        colorIdx: peer.colorIdx,
+        isSelf: false,
+        actLabel: ACT_SHORT_LABELS[peer.act] ?? '游览',
+        dist: Math.round(Math.hypot(peer.x - selfPos.x, peer.z - selfPos.z)),
+        fc: peer.fc ?? 0,
+        cc: peer.cc ?? 0,
+        hf: peer.hf ?? 0,
+        score: (peer.fc ?? 0) + (peer.cc ?? 0) + (peer.hf ?? 0) * 2,
+      })),
+    ];
+    entries.sort((a, b) => b.score - a.score);
+
+    entries.forEach((entry, rankIdx) => {
+      const pal = HERO_PALETTES[entry.colorIdx] ?? HERO_PALETTES[0];
       const row = document.createElement('div');
-      row.className = 'mp-peer-row';
+      row.className = `mp-peer-row${entry.isSelf ? ' self' : ''}`;
+
+      const rankBadge = document.createElement('span');
+      rankBadge.className = 'mp-rank-badge';
+      rankBadge.textContent = rankIdx === 0 ? '🥇' : rankIdx === 1 ? '🥈' : rankIdx === 2 ? '🥉' : `${rankIdx + 1}`;
 
       const dot = document.createElement('span');
       dot.className = 'mp-peer-dot';
@@ -527,24 +672,53 @@ export class MultiplayerPanel {
       info.className = 'mp-peer-info';
       const nameEl = document.createElement('div');
       nameEl.className = 'mp-peer-name';
-      nameEl.textContent = peer.name;
+      nameEl.innerHTML = entry.isSelf
+        ? `${this.escapeHtml(entry.name)} <em>(我)</em>`
+        : this.escapeHtml(entry.name);
+
       const metaEl = document.createElement('div');
       metaEl.className = 'mp-peer-meta';
-      metaEl.textContent = `${ACT_SHORT_LABELS[peer.act] ?? '游览'} · 距我 ${dist}m`;
+      const distText = entry.isSelf ? entry.actLabel : `${entry.actLabel} · 距我 ${entry.dist}m`;
+      metaEl.textContent = `${distText}  |  🐟${entry.fc} 🪲${entry.cc} 🤝${entry.hf}`;
       info.append(nameEl, metaEl);
 
-      const warpBtn = document.createElement('button');
-      warpBtn.type = 'button';
-      warpBtn.className = 'mp-warp-btn';
-      warpBtn.textContent = '🎯 去找TA';
-      warpBtn.addEventListener('click', () => {
-        this.closeDialog();
-        this.callbacks.onWarpToPeer(peer.id);
-      });
+      row.append(rankBadge, dot, info);
 
-      row.append(dot, info, warpBtn);
+      if (!entry.isSelf) {
+        const btnWrap = document.createElement('div');
+        btnWrap.className = 'mp-peer-actions';
+
+        const hfBtn = document.createElement('button');
+        hfBtn.type = 'button';
+        hfBtn.className = 'mp-hf-btn';
+        hfBtn.textContent = '🤝';
+        hfBtn.title = `向 ${entry.name} 隔空击掌欢呼`;
+        hfBtn.addEventListener('click', () => {
+          this.closeDialog();
+          this.callbacks.onHighFivePeerById(entry.id);
+        });
+
+        const warpBtn = document.createElement('button');
+        warpBtn.type = 'button';
+        warpBtn.className = 'mp-warp-btn';
+        warpBtn.textContent = '🎯 去找TA';
+        warpBtn.addEventListener('click', () => {
+          this.closeDialog();
+          this.callbacks.onWarpToPeer(entry.id);
+        });
+
+        btnWrap.append(hfBtn, warpBtn);
+        row.appendChild(btnWrap);
+      }
       this.peerListEl.appendChild(row);
     });
+
+    if (snap.peers.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'mp-peer-empty';
+      empty.textContent = '暂无其他旅人，可复制上方链接邀请好友，或新开浏览器标签页测试同游';
+      this.peerListEl.appendChild(empty);
+    }
   }
 
   public syncChatFeed(items: ChatFeedItem[], bumpUnread = false): void {
