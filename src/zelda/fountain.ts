@@ -73,7 +73,7 @@ export function createZeldaFountain(): FountainHandle {
     group.add(pontoon);
   }
 
-  const ringMats: THREE.MeshToonMaterial[] = [];
+  const ringMats: THREE.MeshStandardMaterial[] = [];
   for (const rs of FOUNTAIN_RING_SPECS) {
     const rMat = toonMat({
       color: '#cfd6de',

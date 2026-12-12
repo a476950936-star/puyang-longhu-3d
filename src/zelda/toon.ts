@@ -2,13 +2,7 @@ import * as THREE from 'three';
 import type { TimeOfDayState } from './sky';
 import type { SeasonState } from './season';
 
-// 共享 3 档清透卡通梯度贴图（柔和暗部 138、中调 204、亮部 255）
-const GRADIENT_DATA = new Uint8Array([138, 204, 255]);
-const sharedGradientMap = new THREE.DataTexture(GRADIENT_DATA, 3, 1, THREE.RedFormat);
-sharedGradientMap.minFilter = THREE.NearestFilter;
-sharedGradientMap.magFilter = THREE.NearestFilter;
-sharedGradientMap.generateMipmaps = false;
-sharedGradientMap.needsUpdate = true;
+export type StylizedMaterial = THREE.MeshStandardMaterial;
 
 export const toonUniforms = {
   uTime: { value: 0 },
@@ -77,6 +71,11 @@ export interface ToonMatOptions {
   foliageSSS?: boolean;
   meadow?: boolean;
   cloudShadow?: boolean;
+  roughness?: number;
+  metalness?: number;
+  envMapIntensity?: number;
+  bumpMap?: THREE.Texture | null;
+  bumpScale?: number;
 }
 
 const GLSL_NOISE_HELPERS = /* glsl */ `
@@ -108,13 +107,11 @@ float zFbm2(vec2 p) {
 `;
 
 /**
- * 创建塞尔达/宫崎骏风格 MeshToonMaterial：
- * - 支持暖光冷影着色、叶片透光 SSS、世界空间风过草野 FBM 草地、漂移移动云影、四季积雪
+ * 创建柔光 PBR 微缩模型风格材质（MeshStandardMaterial + 天空环境光反射 + 暖光冷影 + 草地/飘云/雪景/风摆着色）
  */
-export function toonMat(opts: ToonMatOptions = {}): THREE.MeshToonMaterial {
-  const mat = new THREE.MeshToonMaterial({
+export function toonMat(opts: ToonMatOptions = {}): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
     color: opts.color ?? '#ffffff',
-    gradientMap: sharedGradientMap,
     map: opts.map ?? null,
     vertexColors: opts.vertexColors ?? false,
     emissive: opts.emissive ?? '#000000',
@@ -122,6 +119,11 @@ export function toonMat(opts: ToonMatOptions = {}): THREE.MeshToonMaterial {
     emissiveIntensity: opts.emissiveIntensity ?? 1.0,
     aoMap: opts.aoMap ?? null,
     aoMapIntensity: opts.aoMapIntensity ?? 0.85,
+    bumpMap: opts.bumpMap ?? null,
+    bumpScale: opts.bumpScale ?? 0.035,
+    roughness: opts.roughness ?? 0.82,
+    metalness: opts.metalness ?? 0.02,
+    envMapIntensity: opts.envMapIntensity ?? 0.62,
     side: opts.side ?? THREE.FrontSide,
     transparent: opts.transparent ?? false,
     opacity: opts.opacity ?? 1.0,
@@ -129,7 +131,7 @@ export function toonMat(opts: ToonMatOptions = {}): THREE.MeshToonMaterial {
     fog: opts.fog ?? true,
   });
 
-  const rim = opts.rim ?? 1.0;
+  const rim = opts.rim ?? 0.72;
   const roofMask = opts.roofMask ?? true;
   const snow = opts.snow ?? true;
   const seasonLand = opts.seasonLand ?? false;
@@ -139,7 +141,7 @@ export function toonMat(opts: ToonMatOptions = {}): THREE.MeshToonMaterial {
   const meadow = opts.meadow ?? false;
   const cloudShadow = opts.cloudShadow ?? false;
 
-  const cacheKey = `zelda-toon-${rim.toFixed(2)}-${roofMask ? 1 : 0}-${snow ? 1 : 0}-${seasonLand ? 1 : 0}-${wind}-${warmCool ? 1 : 0}-${foliageSSS ? 1 : 0}-${meadow ? 1 : 0}-${cloudShadow ? 1 : 0}`;
+  const cacheKey = `pbr-diorama-${rim.toFixed(2)}-${roofMask ? 1 : 0}-${snow ? 1 : 0}-${seasonLand ? 1 : 0}-${wind}-${warmCool ? 1 : 0}-${foliageSSS ? 1 : 0}-${meadow ? 1 : 0}-${cloudShadow ? 1 : 0}`;
   mat.customProgramCacheKey = () => cacheKey;
 
   mat.onBeforeCompile = (shader) => {
@@ -263,11 +265,11 @@ export function toonMat(opts: ToonMatOptions = {}): THREE.MeshToonMaterial {
       ? `
         vec3 zWN = normalize(vZWorldNormal);
         vec3 zWL = normalize(uZSunDir);
-        float zSunLit = smoothstep(-0.10, 0.48, dot(zWN, zWL));
-        vec3 zCoolShadow = mix(vec3(0.74, 0.82, 1.12), vec3(0.84, 0.90, 1.04), uZNight);
-        vec3 zWarmLit = mix(vec3(1.06, 1.01, 0.92), vec3(0.96, 1.00, 1.06), uZNight);
+        float zSunLit = smoothstep(-0.14, 0.52, dot(zWN, zWL));
+        vec3 zCoolShadow = mix(vec3(0.84, 0.89, 1.08), vec3(0.88, 0.92, 1.04), uZNight);
+        vec3 zWarmLit = mix(vec3(1.04, 1.00, 0.94), vec3(0.97, 1.00, 1.05), uZNight);
         reflectedLight.indirectDiffuse *= mix(zCoolShadow, zWarmLit, zSunLit);
-        reflectedLight.directDiffuse *= mix(vec3(0.86, 0.91, 1.10), zWarmLit, zSunLit);
+        reflectedLight.directDiffuse *= mix(vec3(0.90, 0.93, 1.06), zWarmLit, zSunLit);
       `
       : '';
 
@@ -399,6 +401,49 @@ export function paintNoiseTexture(repeat = 1): THREE.CanvasTexture {
 
   if (repeat === 1) return cachedPaintTex;
   const cloned = cachedPaintTex.clone();
+  cloned.repeat.set(repeat, repeat);
+  cloned.needsUpdate = true;
+  return cloned;
+}
+
+let cachedBumpTex: THREE.CanvasTexture | null = null;
+
+/** 细腻微缩建筑石膏/石材微粒凹凸贴图（PBR 表面触感） */
+export function createMicroBumpTexture(repeat = 1): THREE.CanvasTexture {
+  if (!cachedBumpTex) {
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const h1 = Math.sin(x * 0.245 + Math.cos(y * 0.196) * 2.1);
+        const h2 = Math.cos(y * 0.343 - Math.sin(x * 0.294) * 1.7);
+        const n = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+        const fine = (n - Math.floor(n)) - 0.5;
+        const val = Math.max(0, Math.min(255, Math.round(128 + h1 * 18 + h2 * 16 + fine * 28)));
+        const idx = (y * size + x) * 4;
+        data[idx] = val;
+        data[idx + 1] = val;
+        data[idx + 2] = val;
+        data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+    cachedBumpTex = tex;
+  }
+
+  if (repeat === 1) return cachedBumpTex;
+  const cloned = cachedBumpTex.clone();
   cloned.repeat.set(repeat, repeat);
   cloned.needsUpdate = true;
   return cloned;

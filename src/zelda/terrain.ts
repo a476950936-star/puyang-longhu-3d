@@ -14,7 +14,7 @@ import {
   smoothstep,
   southShoreZ,
 } from './layout';
-import { paintNoiseTexture, toonMat } from './toon';
+import { createMicroBumpTexture, paintNoiseTexture, toonMat } from './toon';
 import { blendSeasonColor, type SeasonState } from './season';
 
 function hash2(x: number, z: number): number {
@@ -220,8 +220,8 @@ export function createStylizedPlazaTexture(repeat = 12): THREE.CanvasTexture {
 
 export interface TerrainHandle {
   group: THREE.Group;
-  roadMat: THREE.MeshToonMaterial;
-  plazaMat: THREE.MeshToonMaterial;
+  roadMat: THREE.MeshStandardMaterial;
+  plazaMat: THREE.MeshStandardMaterial;
   roadTex: THREE.CanvasTexture;
   setRainFactor: (rain: number) => void;
   setSeason: (season: SeasonState) => void;
@@ -245,7 +245,7 @@ export function createZeldaTerrain(): TerrainHandle {
   const sandCol = new THREE.Color('#e3d7a8');
   const shallowBed = new THREE.Color('#3a8f8a');
   const deepBed = new THREE.Color('#2a6f86');
-  const mountainCol = new THREE.Color('#6c9a6a');
+  const mountainCol = new THREE.Color('#6b96a4'); // 空气透视淡青蓝远山，拉开景深层次
   const tmpCol = new THREE.Color();
 
   for (let i = 0; i < pos.count; i++) {
@@ -266,8 +266,8 @@ export function createZeldaTerrain(): TerrainHandle {
     } else {
       tmpCol.copy(grassDeep).lerp(grassBright, smoothstep(0.28, 0.72, patch));
       const rDist = Math.hypot(x - 60, z + 10);
-      if (rDist > 660) {
-        tmpCol.lerp(mountainCol, smoothstep(660, 980, rDist) * 0.85);
+      if (rDist > 620) {
+        tmpCol.lerp(mountainCol, smoothstep(620, 980, rDist) * 0.88);
       }
     }
 
@@ -294,11 +294,13 @@ export function createZeldaTerrain(): TerrainHandle {
   terrainMesh.receiveShadow = true;
   group.add(terrainMesh);
 
-  // 道路与广场材质（带 polygonOffset 防止与平坦地形 Z-fighting）
+  // 道路与广场材质（带微粒凹凸纹理 + polygonOffset 防止与平坦地形 Z-fighting）
   const roadTex = createStylizedRoadTexture(1, 28);
   const roadMat = toonMat({
     color: '#ffffff',
     map: roadTex,
+    roughness: 0.78,
+    metalness: 0.02,
     rim: 0.06,
     roofMask: false,
   });
@@ -310,6 +312,10 @@ export function createZeldaTerrain(): TerrainHandle {
   const plazaMat = toonMat({
     color: '#ffffff',
     map: plazaTex,
+    bumpMap: createMicroBumpTexture(10),
+    bumpScale: 0.03,
+    roughness: 0.86,
+    metalness: 0.02,
     rim: 0.12,
     roofMask: false,
   });

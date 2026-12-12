@@ -19,6 +19,7 @@ import { createZeldaBoatsAndDragonRaft } from './boats';
 import { createZeldaFountain } from './fountain';
 import { createUnderwaterFish } from './fish';
 import { createIslandBirds } from './birds';
+import { createMiniatureProps } from './props';
 import { FireworkSystem } from './fireworks';
 import { PlayerController } from './player';
 
@@ -29,6 +30,8 @@ export interface LonghuWorldModule {
   readonly shortName: string;
   readonly subtitle: string;
   readonly root: THREE.Group;
+  readonly waterMesh: THREE.Mesh;
+  readonly aoSkipObjects: THREE.Object3D[];
   readonly presets: CameraPresetSpec[];
   readonly defaultCameraPos: THREE.Vector3;
   readonly defaultTarget: THREE.Vector3;
@@ -93,6 +96,9 @@ export function createLonghuWorld(): LonghuWorldModule {
   const islandBirds = createIslandBirds();
   root.add(islandBirds.group);
 
+  const miniatureProps = createMiniatureProps();
+  root.add(miniatureProps.group);
+
   const fireworks = new FireworkSystem();
   root.add(fireworks.group);
 
@@ -109,6 +115,8 @@ export function createLonghuWorld(): LonghuWorldModule {
     shortName: '濮阳龙湖',
     subtitle: '龙湖 · 塞尔达风格化开放世界',
     root,
+    waterMesh: water.mesh,
+    aoSkipObjects: [water.mesh, ...foliage.aoSkipObjects, fountain.group],
     presets: CAMERA_PRESETS,
     defaultCameraPos: CAMERA_PRESETS[0].pos.clone(),
     defaultTarget: CAMERA_PRESETS[0].target.clone(),
@@ -158,6 +166,7 @@ export function createLonghuWorld(): LonghuWorldModule {
       );
       foliage.update(elapsed, tod, lastCamPos, season, player.isPlayMode() ? player.position : null);
       architecture.setNightFactor(tod.nightFactor);
+      miniatureProps.setNightFactor(tod.nightFactor);
       traffic.update(elapsed, tod.nightFactor);
       fountain.update(elapsed, tod.nightFactor);
       underwaterFish.update(elapsed, tod.nightFactor);

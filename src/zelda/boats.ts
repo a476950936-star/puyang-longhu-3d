@@ -19,7 +19,7 @@ const swanWingMat = toonMat({ color: '#edf3fa', rim: 0.9, roofMask: false });
 const swanBeakMat = toonMat({ color: '#f47b26', rim: 0.65, roofMask: false });
 
 /** 圆润可爱小黄鸭脚踏游船（朝 +Z 前进） */
-export function createYellowDuckBoatMesh(cabinLightMat: THREE.MeshToonMaterial): THREE.Group {
+export function createYellowDuckBoatMesh(cabinLightMat: THREE.MeshStandardMaterial): THREE.Group {
   const duck = new THREE.Group();
 
   // 圆润鹅卵石感鸭身浮体
@@ -88,7 +88,7 @@ export function createYellowDuckBoatMesh(cabinLightMat: THREE.MeshToonMaterial):
 }
 
 /** 优雅白天鹅游船（S 形修长天鹅颈 + 层叠白羽翼，朝 +Z 前进） */
-export function createWhiteSwanBoatMesh(cabinLightMat: THREE.MeshToonMaterial): THREE.Group {
+export function createWhiteSwanBoatMesh(cabinLightMat: THREE.MeshStandardMaterial): THREE.Group {
   const swan = new THREE.Group();
 
   // 流线白色天鹅船体
@@ -159,7 +159,7 @@ export function createWhiteSwanBoatMesh(cabinLightMat: THREE.MeshToonMaterial): 
 }
 
 /** 圆润玩具感小游船（用于常规巡航游船及码头停靠游船） */
-export function createBoatMesh(canopyColor: string, cabinLightMat: THREE.MeshToonMaterial): THREE.Group {
+export function createBoatMesh(canopyColor: string, cabinLightMat: THREE.MeshStandardMaterial): THREE.Group {
   const boat = new THREE.Group();
 
   const hull = new THREE.Mesh(new RoundedBoxGeometry(2.15, 0.72, 5.1, 2, 0.28), boatHullMat);
@@ -409,7 +409,7 @@ export function createZeldaBoatsAndDragonRaft(): BoatsAndDragonHandle {
 
   const raftSegments: THREE.Group[] = [];
   const raftWorldPositions: THREE.Vector3[] = [];
-  let dragonHeadNightMats: THREE.MeshToonMaterial[] = [];
+  let dragonHeadNightMats: THREE.MeshStandardMaterial[] = [];
 
   const headSlot = new THREE.Group();
   const headFallback = createDragonHeadFallback(goldMat, redMat, bambooMat, pearlMat);

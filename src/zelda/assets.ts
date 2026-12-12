@@ -141,12 +141,12 @@ export function getHandDrawnWindowTextures(): {
 
 export interface ZeldaAssetLoadOptions {
   rotY?: number;
-  onLoaded?: (root: THREE.Object3D, nightMats: THREE.MeshToonMaterial[]) => void;
+  onLoaded?: (root: THREE.Object3D, nightMats: THREE.MeshStandardMaterial[]) => void;
 }
 
 /**
  * 加载 Blender 4.3.2 导出的塞尔达风格 GLB + AO 贴图（public/models/zelda/<name>.glb & _ao.png）
- * 按材质名映射为 MeshToonMaterial，成功后自动隐藏兜底网格
+ * 按材质名映射为柔光 PBR 材质，成功后自动隐藏兜底网格
  */
 export function loadZeldaAsset(
   name: 'admin_center' | 'dragon_raft_head',
@@ -193,7 +193,7 @@ export function loadZeldaAsset(
       if (options.rotY) wrapper.rotation.y = options.rotY;
 
       const winTex = getHandDrawnWindowTextures();
-      const nightMats: THREE.MeshToonMaterial[] = [];
+      const nightMats: THREE.MeshStandardMaterial[] = [];
 
       wrapper.traverse((child) => {
         if (name === 'admin_center') {

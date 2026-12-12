@@ -245,6 +245,15 @@ export function createLonghuWater(options: LakeWaterOptions): LakeWaterHandle {
 
       float camDist = length(cameraPosition - vWorldPos);
 
+      // 浅水阳光焦散微光（岸边浅水区随波轻晃的晶莹亮纹，衬托 PBR 通透水感）
+      float shallowVis = (1.0 - smoothstep(1.0, 10.5, shoreDist)) * (1.0 - smoothstep(90.0, 260.0, camDist));
+      if (shallowVis > 0.01) {
+        float c1 = noise(vWorldPos.xz * 1.15 + vec2(uTime * 0.28, -uTime * 0.22));
+        float c2 = noise(vWorldPos.xz * 1.42 - vec2(uTime * 0.24, uTime * 0.30));
+        float caustics = pow(max(0.0, 1.0 - abs(c1 - c2) * 5.2), 3.0);
+        color += vec3(0.45, 0.92, 0.98) * caustics * shallowVis * 0.14 * (1.0 - uNightFactor * 0.9) * (1.0 - uRainFactor * 0.85);
+      }
+
       // 岸边柔和泡沫 + 碎裂微澜 + 16 个桥墩柔化水环（无生硬实心正圆环）
       float nFoam = noise(vWorldPos.xz * 0.55 + vec2(uTime * 0.18, -uTime * 0.14));
       float shoreSolid = (1.0 - smoothstep(0.55, 1.0, shoreDist + (nFoam - 0.5) * 0.55)) * 0.72;

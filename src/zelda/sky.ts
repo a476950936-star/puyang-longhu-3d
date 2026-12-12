@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { SeasonState } from './season';
 
 export type ShadowResolution = 1024 | 2048 | 4096;
@@ -40,6 +40,10 @@ export class TimeOfDaySystem {
 
   private readonly cloudShaderMat: THREE.ShaderMaterial;
   private readonly driftClouds: DriftCloudItem[] = [];
+  private readonly pmremGen: THREE.PMREMGenerator;
+  private readonly envDayRT: THREE.WebGLRenderTarget;
+  private readonly envSunsetRT: THREE.WebGLRenderTarget;
+  private readonly envNightRT: THREE.WebGLRenderTarget;
   private readonly starUniforms = {
     uTime: { value: 0 },
     uOpacity: { value: 0 },
@@ -110,7 +114,13 @@ export class TimeOfDaySystem {
   };
 
   constructor(private readonly renderer: THREE.WebGLRenderer, private readonly scene: THREE.Scene) {
-    this.scene.environment = null;
+    this.pmremGen = new THREE.PMREMGenerator(renderer);
+    this.pmremGen.compileCubemapShader();
+    this.envDayRT = this.bakeSkyEnvironment('#1f73eb', '#65bcfa', '#d8f0ff', '#87a86a', '#fffbe6');
+    this.envSunsetRT = this.bakeSkyEnvironment('#2c4d84', '#ef8f64', '#ffc796', '#72564a', '#ffd29e');
+    this.envNightRT = this.bakeSkyEnvironment('#0a1632', '#173262', '#264980', '#182438', '#90b8f0');
+    this.scene.environment = this.envDayRT.texture;
+    this.scene.environmentIntensity = 0.82;
 
     this.skyDome = this.createSkyDome();
     this.skyDome.layers.set(1);
@@ -273,20 +283,74 @@ export class TimeOfDaySystem {
     return mesh;
   }
 
-  /** 宫崎骏积云着色器：受光面雪白微暖 + 底部柔和浅天蓝阴影 */
+  /** 预烘焙轻量化天空半球 PBR 环境反射贴图（白昼 / 晚霞 / 夜空） */
+  private bakeSkyEnvironment(
+    zenithHex: string,
+    midHex: string,
+    horizonHex: string,
+    groundHex: string,
+    sunGlowHex: string
+  ): THREE.WebGLRenderTarget {
+    const tmpScene = new THREE.Scene();
+    const sphereGeo = new THREE.SphereGeometry(20, 24, 16);
+    const mat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      uniforms: {
+        uZenith: { value: new THREE.Color(zenithHex) },
+        uMid: { value: new THREE.Color(midHex) },
+        uHorizon: { value: new THREE.Color(horizonHex) },
+        uGround: { value: new THREE.Color(groundHex) },
+        uSunGlow: { value: new THREE.Color(sunGlowHex) },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uZenith;
+        uniform vec3 uMid;
+        uniform vec3 uHorizon;
+        uniform vec3 uGround;
+        uniform vec3 uSunGlow;
+        varying vec3 vDir;
+        void main() {
+          vec3 d = normalize(vDir);
+          float h = clamp(d.y, 0.0, 1.0);
+          vec3 sky = mix(uHorizon, mix(uMid, uZenith, smoothstep(0.12, 0.72, h)), smoothstep(0.0, 0.24, h));
+          float gT = smoothstep(-0.02, -0.35, d.y);
+          vec3 col = mix(sky, uGround, gT);
+          float sunHighlight = pow(max(dot(d, normalize(vec3(-0.35, 0.58, 0.68))), 0.0), 10.0);
+          col += uSunGlow * sunHighlight * 0.75;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    const sphere = new THREE.Mesh(sphereGeo, mat);
+    tmpScene.add(sphere);
+    const rt = this.pmremGen.fromScene(tmpScene, 0.04);
+    sphereGeo.dispose();
+    mat.dispose();
+    return rt;
+  }
+
+  /** 蓬松柔光积云着色器：平滑渐变受光面 + Fresnel 边缘柔化羽化 + 逆光银边 */
   private createCloudShaderMaterial(): THREE.ShaderMaterial {
     return new THREE.ShaderMaterial({
       uniforms: this.cloudUniforms,
       transparent: true,
-      depthWrite: true,
+      depthWrite: false,
       fog: false,
       vertexShader: /* glsl */ `
         varying vec3 vWorldNormal;
-        varying float vLocalY;
+        varying vec3 vWorldPos;
         void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
           vWorldNormal = normalize(mat3(modelMatrix) * normal);
-          vLocalY = position.y;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * viewMatrix * wp;
         }
       `,
       fragmentShader: /* glsl */ `
@@ -295,20 +359,21 @@ export class TimeOfDaySystem {
         uniform float uSunsetFactor;
         uniform float uRainFactor;
         varying vec3 vWorldNormal;
-        varying float vLocalY;
+        varying vec3 vWorldPos;
 
         void main() {
           vec3 n = normalize(vWorldNormal);
           vec3 l = normalize(uSunDir);
+          vec3 viewDir = normalize(cameraPosition - vWorldPos);
           float ndl = dot(n, l) * 0.5 + 0.5;
-          float upMask = smoothstep(-0.35, 0.55, n.y);
-          float lit = smoothstep(0.28, 0.76, ndl * 0.62 + upMask * 0.38);
+          float upMask = smoothstep(-0.32, 0.65, n.y);
+          float lit = smoothstep(0.22, 0.82, ndl * 0.58 + upMask * 0.42);
 
-          vec3 dayLit = vec3(1.00, 0.992, 0.975);     // 雪白微暖受光面
-          vec3 dayShadow = vec3(0.60, 0.76, 0.95);     // 柔和浅天蓝云底阴影
+          vec3 dayLit = vec3(1.00, 0.992, 0.976);
+          vec3 dayShadow = vec3(0.66, 0.80, 0.96);
 
-          vec3 sunsetLit = vec3(1.00, 0.86, 0.72);
-          vec3 sunsetShadow = vec3(0.62, 0.52, 0.70);
+          vec3 sunsetLit = vec3(1.00, 0.88, 0.74);
+          vec3 sunsetShadow = vec3(0.64, 0.54, 0.72);
 
           vec3 nightLit = vec3(0.28, 0.42, 0.68);
           vec3 nightShadow = vec3(0.14, 0.23, 0.42);
@@ -319,36 +384,49 @@ export class TimeOfDaySystem {
           shadCol = mix(shadCol, nightShadow, uNightFactor);
 
           vec3 col = mix(shadCol, litCol, lit);
+          float ndv = abs(dot(n, viewDir));
+          // 柔和轮廓羽化 + 太阳边缘银边光晕
+          float silverRim = pow(max(dot(-viewDir, l), 0.0), 5.0) * (1.0 - ndv) * 0.30 * (1.0 - uNightFactor);
+          col += litCol * silverRim;
+
           if (uRainFactor > 0.01) {
-            vec3 rainCol = mix(vec3(0.56, 0.64, 0.74), vec3(0.74, 0.80, 0.88), lit);
+            vec3 rainCol = mix(vec3(0.58, 0.66, 0.76), vec3(0.76, 0.82, 0.90), lit);
             col = mix(col, rainCol, uRainFactor * 0.65);
           }
 
-          float alpha = mix(0.97, 0.42, uNightFactor);
+          float edgeSoft = smoothstep(0.06, 0.44, ndv);
+          float alpha = mix(0.94, 0.38, uNightFactor) * edgeSoft;
           gl_FragColor = vec4(col, alpha);
         }
       `,
     });
   }
 
-  /** 生成扁平云底 + 饱满鼓包顶部的宫崎骏体积立体大白云 */
+  /** 生成高细分柔和蓬松立体白云（彻底告别多边形切面棱角） */
   private buildCumulusGeometry(seed: number, puffCount: number, scaleMult = 1.0): THREE.BufferGeometry {
     const puffs: THREE.BufferGeometry[] = [];
     for (let p = 0; p < puffCount; p++) {
-      const g = new THREE.IcosahedronGeometry(1.0, 2);
+      const raw = new THREE.IcosahedronGeometry(1.0, 3);
+      const g = mergeVertices(raw, 1e-4);
       const isCenter = p === Math.floor(puffCount / 2);
       const rx = (34 + ((seed * 19 + p * 29) % 44)) * (isCenter ? 1.25 : 1.0) * scaleMult;
-      const ry = rx * (isCenter ? 0.78 : 0.52 + ((p * 5) % 3) * 0.08);
+      const ry = rx * (isCenter ? 0.76 : 0.52 + ((p * 5) % 3) * 0.08);
       const rz = rx * (0.74 + ((seed + p) % 3) * 0.11);
-      g.scale(rx, ry, rz);
+
+      const pos = g.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) {
+        const vx = pos.getX(i);
+        const vy = pos.getY(i);
+        const vz = pos.getZ(i);
+        const billow = 1.0 + 0.08 * Math.sin(vx * 3.2 + seed) * Math.cos(vz * 2.8 + p);
+        pos.setXYZ(i, vx * rx * billow, vy * ry * billow, vz * rz * billow);
+      }
 
       const ox = (p - (puffCount - 1) * 0.5) * 34 * scaleMult + Math.sin(seed + p * 1.7) * 14 * scaleMult;
       const oy = (isCenter ? 20 : ((p % 2 === 0 ? 1 : -1) * 7)) * scaleMult;
       const oz = Math.cos(seed * 2.1 + p * 1.3) * 22 * scaleMult;
       g.translate(ox, oy, oz);
 
-      // 略微压平底部形成经典积云扁平底面
-      const pos = g.attributes.position as THREE.BufferAttribute;
       const minFloor = -12 * scaleMult;
       for (let i = 0; i < pos.count; i++) {
         const y = pos.getY(i);
@@ -357,7 +435,7 @@ export class TimeOfDaySystem {
         }
       }
       g.computeVertexNormals();
-      puffs.push(g);
+      puffs.push(g.index ? g.toNonIndexed() : g);
     }
     return mergeGeometries(puffs, false)!;
   }
@@ -857,6 +935,15 @@ export class TimeOfDaySystem {
     this.starUniforms.uOpacity.value =
       THREE.MathUtils.smoothstep(nightFactor, 0.30, 0.90) * (1.0 - this.rainFactor * 0.55);
 
+    this.scene.environment =
+      nightFactor > 0.55
+        ? this.envNightRT.texture
+        : lowSunBand > 0.42
+          ? this.envSunsetRT.texture
+          : this.envDayRT.texture;
+    this.scene.environmentIntensity =
+      THREE.MathUtils.lerp(0.82, 0.34, nightFactor) * (1.0 - this.rainFactor * 0.35);
+
     this.updateMeteor(dt, nightFactor, camera);
 
     return this.state;
@@ -866,5 +953,9 @@ export class TimeOfDaySystem {
     this.cloudShaderMat.dispose();
     this.starShaderMat.dispose();
     this.meteorMat.dispose();
+    this.envDayRT.dispose();
+    this.envSunsetRT.dispose();
+    this.envNightRT.dispose();
+    this.pmremGen.dispose();
   }
 }

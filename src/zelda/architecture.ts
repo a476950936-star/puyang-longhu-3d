@@ -17,7 +17,7 @@ import {
   getBridgeZBounds,
 } from './layout';
 import { getGroundHeight, createStylizedRoadTexture, createStylizedPlazaTexture } from './terrain';
-import { paintNoiseTexture, toonMat } from './toon';
+import { createMicroBumpTexture, paintNoiseTexture, toonMat } from './toon';
 import { loadCC0GlbTemplate, loadZeldaAsset } from './assets';
 import { createBoatMesh } from './boats';
 
@@ -236,8 +236,19 @@ export function createZeldaArchitecture(): ArchitectureHandle {
   const group = new THREE.Group();
   const archGlass = createArchitecturalGlassTextures();
 
-  // 5 组建筑核心材质（wall/glass/trim/accent 全启用顶点着色，实现多样化外墙/玻璃/挑檐/屋顶风格混编）
-  const wallMat = toonMat({ vertexColors: true, map: paintNoiseTexture(1), rim: 0.62, roofMask: false });
+  // 5 组 PBR 建筑核心材质（哑光石膏墙面 + 高反射玻璃幕墙 + 细腻石材微粒凹凸基座）
+  const wallBump = createMicroBumpTexture(4);
+  const wallMat = toonMat({
+    vertexColors: true,
+    map: paintNoiseTexture(1),
+    bumpMap: wallBump,
+    bumpScale: 0.035,
+    roughness: 0.85,
+    metalness: 0.02,
+    envMapIntensity: 0.55,
+    rim: 0.45,
+    roofMask: false,
+  });
   const glassMat = toonMat({
     color: '#ffffff',
     vertexColors: true,
@@ -245,16 +256,39 @@ export function createZeldaArchitecture(): ArchitectureHandle {
     emissive: '#ffd286',
     emissiveMap: archGlass.emissiveMap,
     emissiveIntensity: 0,
-    rim: 0.55,
+    roughness: 0.14,
+    metalness: 0.28,
+    envMapIntensity: 1.55,
+    rim: 0.35,
     roofMask: true,
     snow: false,
   });
-  const trimMat = toonMat({ vertexColors: true, rim: 0.55, roofMask: false });
-  const accentMat = toonMat({ vertexColors: true, rim: 0.65, roofMask: false });
+  const trimMat = toonMat({
+    vertexColors: true,
+    bumpMap: wallBump,
+    bumpScale: 0.025,
+    roughness: 0.82,
+    metalness: 0.04,
+    rim: 0.4,
+    roofMask: false,
+  });
+  const accentMat = toonMat({
+    vertexColors: true,
+    bumpMap: wallBump,
+    bumpScale: 0.03,
+    roughness: 0.80,
+    metalness: 0.03,
+    rim: 0.45,
+    roofMask: false,
+  });
   const plinthMat = toonMat({
     color: '#ebe3d3',
     map: createStylizedPlazaTexture(3),
-    rim: 0.2,
+    bumpMap: createMicroBumpTexture(6),
+    bumpScale: 0.03,
+    roughness: 0.88,
+    metalness: 0.02,
+    rim: 0.18,
     roofMask: false,
   });
 
@@ -680,7 +714,10 @@ export function createZeldaArchitecture(): ArchitectureHandle {
     emissive: '#ffd286',
     emissiveMap: archGlass.emissiveMap,
     emissiveIntensity: 0,
-    rim: 0.5,
+    roughness: 0.14,
+    metalness: 0.28,
+    envMapIntensity: 1.55,
+    rim: 0.35,
     roofMask: true,
     snow: false,
   });
@@ -703,7 +740,7 @@ export function createZeldaArchitecture(): ArchitectureHandle {
   fbAnnex.castShadow = true;
   adminFallback.add(fbAnnex);
 
-  let adminNightMats: THREE.MeshToonMaterial[] = [];
+  let adminNightMats: THREE.MeshStandardMaterial[] = [];
   loadZeldaAsset('admin_center', adminContainer, adminFallback, {
     onLoaded(_root, mats) {
       adminNightMats = mats;
@@ -739,7 +776,15 @@ export function createZeldaArchitecture(): ArchitectureHandle {
   adminContainer.add(signMesh);
 
   // --- 4. 4 座零断层连续白色石拱桥（22m 缓坡引桥两端完全齐平地面道路 + 连续曲带双黄线路面）---
-  const bridgeStoneMat = toonMat({ color: '#f3ede0', rim: 0.72, roofMask: false });
+  const bridgeStoneMat = toonMat({
+    color: '#f3ede0',
+    bumpMap: wallBump,
+    bumpScale: 0.035,
+    roughness: 0.84,
+    metalness: 0.02,
+    rim: 0.52,
+    roofMask: false,
+  });
   const bridgeRoadTex = createStylizedRoadTexture(1, 1);
   const bridgeRoadMat = toonMat({ color: '#ffffff', map: bridgeRoadTex, rim: 0.08, roofMask: false });
   bridgeRoadMat.polygonOffset = true;
@@ -857,10 +902,10 @@ export function createZeldaArchitecture(): ArchitectureHandle {
   group.add(postInst);
 
   // --- 5. 红顶双重檐亭 (71, 61.5) ---
-  const redWoodMat = toonMat({ color: '#b8452f', rim: 0.75, roofMask: false });
-  const redTileMat = toonMat({ color: '#d04632', rim: 0.8, roofMask: false });
-  const goldMat = toonMat({ color: '#efc048', rim: 0.9, roofMask: false });
-  const stoneBaseMat = toonMat({ color: '#ebe3d3', rim: 0.55, roofMask: false });
+  const redWoodMat = toonMat({ color: '#b8452f', roughness: 0.68, rim: 0.55, roofMask: false });
+  const redTileMat = toonMat({ color: '#d04632', roughness: 0.52, metalness: 0.05, envMapIntensity: 0.9, rim: 0.6, roofMask: false });
+  const goldMat = toonMat({ color: '#efc048', roughness: 0.26, metalness: 0.72, envMapIntensity: 1.25, rim: 0.7, roofMask: false });
+  const stoneBaseMat = toonMat({ color: '#ebe3d3', bumpMap: wallBump, bumpScale: 0.03, roughness: 0.86, rim: 0.45, roofMask: false });
 
   const pavGroup = new THREE.Group();
   pavGroup.position.set(PAVILION_POS.x, getGroundHeight(PAVILION_POS.x, PAVILION_POS.z), PAVILION_POS.z);
@@ -1050,7 +1095,7 @@ export function createZeldaArchitecture(): ArchitectureHandle {
     }
   }
 
-  const poleMat = toonMat({ color: '#cfd8e2', rim: 0.5, roofMask: false });
+  const poleMat = toonMat({ color: '#cfd8e2', roughness: 0.34, metalness: 0.55, envMapIntensity: 1.05, rim: 0.45, roofMask: false });
   const bulbMat = toonMat({ color: '#fff3d2', emissive: '#ffca6e', emissiveIntensity: 0, rim: 0.2, roofMask: false, snow: false });
   const poleInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.1, 0.14, 1, 8), poleMat, lampSpecs.length);
   const bulbInst = new THREE.InstancedMesh(new THREE.SphereGeometry(0.28, 10, 10), bulbMat, lampSpecs.length);

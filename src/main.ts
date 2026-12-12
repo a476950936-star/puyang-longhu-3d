@@ -114,6 +114,12 @@ function bootstrap(): void {
   // 5. 构建龙湖开放世界 + 四旋翼无人机
   const longhuScene = createLonghuWorld();
   scene.add(longhuScene.root);
+  postPipeline.setAoSkipObjects([
+    todSystem.skyDome,
+    todSystem.cloudRing,
+    todSystem.starField,
+    ...longhuScene.aoSkipObjects,
+  ]);
 
   const drone = new DroneController(renderer.domElement);
   scene.add(drone.group);

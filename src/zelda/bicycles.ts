@@ -30,7 +30,7 @@ interface BikeInstance {
   pedalR: THREE.Group;
   kickstand: THREE.Mesh;
   headlightCone: THREE.Mesh;
-  headlightBulbMat: THREE.MeshToonMaterial;
+  headlightBulbMat: THREE.MeshStandardMaterial;
   position: THREE.Vector3;
   yaw: number;
   wheelAngle: number;

@@ -23,8 +23,8 @@ export function createZeldaTraffic(): TrafficHandle {
   const bodyColors = ['#f3efe4', '#4f8fd0', '#e0604c', '#5cb39a', '#f0c04a', '#36506e'];
   const headMat = toonMat({ color: '#fff8de', emissive: '#ffefbd', emissiveIntensity: 0, rim: 0.2, roofMask: false });
   const tailMat = toonMat({ color: '#9c2222', emissive: '#ff2b2b', emissiveIntensity: 0, rim: 0.2, roofMask: false });
-  const cabinMat = toonMat({ color: '#2b4a64', rim: 0.65, roofMask: false });
-  const wheelMat = toonMat({ color: '#22262e', rim: 0.2, roofMask: false });
+  const cabinMat = toonMat({ color: '#2b4a64', roughness: 0.16, metalness: 0.22, envMapIntensity: 1.35, rim: 0.5, roofMask: false });
+  const wheelMat = toonMat({ color: '#22262e', roughness: 0.86, metalness: 0.04, rim: 0.15, roofMask: false });
 
   const chassisGeo = new RoundedBoxGeometry(1.66, 0.58, 3.6, 2, 0.16);
   const cabinGeo = new RoundedBoxGeometry(1.36, 0.52, 1.95, 2, 0.18);
@@ -58,7 +58,9 @@ export function createZeldaTraffic(): TrafficHandle {
     ...bridgeTracks,
   ];
 
-  const bodyMats = bodyColors.map((hex) => toonMat({ color: hex, rim: 0.75, roofMask: false }));
+  const bodyMats = bodyColors.map((hex) =>
+    toonMat({ color: hex, roughness: 0.24, metalness: 0.32, envMapIntensity: 1.25, rim: 0.55, roofMask: false })
+  );
 
   interface CarItem {
     mesh: THREE.Group;

@@ -16,6 +16,7 @@ const ToonCompositeShader = {
     uCameraFar: { value: 3200.0 },
     uNightFactor: { value: 0.0 },
     uOutlineEnabled: { value: 1.0 },
+    uTiltShift: { value: 1.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -34,6 +35,7 @@ const ToonCompositeShader = {
     uniform float uCameraFar;
     uniform float uNightFactor;
     uniform float uOutlineEnabled;
+    uniform float uTiltShift;
     varying vec2 vUv;
 
     float readLinearDepth(vec2 coord) {
@@ -42,63 +44,79 @@ const ToonCompositeShader = {
       return -viewZ;
     }
 
-    vec3 readNormal(vec2 coord) {
-      return texture2D(tNormal, coord).xyz * 2.0 - 1.0;
-    }
-
     void main() {
       vec4 sceneSample = texture2D(tDiffuse, vUv);
       vec3 col = sceneSample.rgb;
 
-      if (uOutlineEnabled > 0.5) {
-        vec2 texel = 1.0 / max(uResolution, vec2(1.0));
-        float dC = readLinearDepth(vUv);
-
-        // 3x3 Sobel 深度边缘与法线边缘检测
-        float dTL = readLinearDepth(vUv + vec2(-texel.x,  texel.y));
-        float dT  = readLinearDepth(vUv + vec2(     0.0,  texel.y));
-        float dTR = readLinearDepth(vUv + vec2( texel.x,  texel.y));
-        float dL  = readLinearDepth(vUv + vec2(-texel.x,      0.0));
-        float dR  = readLinearDepth(vUv + vec2( texel.x,      0.0));
-        float dBL = readLinearDepth(vUv + vec2(-texel.x, -texel.y));
-        float dB  = readLinearDepth(vUv + vec2(     0.0, -texel.y));
-        float dBR = readLinearDepth(vUv + vec2( texel.x, -texel.y));
-
-        float gxD = -dTL - 2.0 * dL - dBL + dTR + 2.0 * dR + dBR;
-        float gyD = -dTL - 2.0 * dT - dTR + dBL + 2.0 * dB + dBR;
-        float depthEdge = length(vec2(gxD, gyD)) / max(dC, 1.0);
-
-        vec3 nTL = readNormal(vUv + vec2(-texel.x,  texel.y));
-        vec3 nT  = readNormal(vUv + vec2(     0.0,  texel.y));
-        vec3 nTR = readNormal(vUv + vec2( texel.x,  texel.y));
-        vec3 nL  = readNormal(vUv + vec2(-texel.x,      0.0));
-        vec3 nR  = readNormal(vUv + vec2( texel.x,      0.0));
-        vec3 nBL = readNormal(vUv + vec2(-texel.x, -texel.y));
-        vec3 nB  = readNormal(vUv + vec2(     0.0, -texel.y));
-        vec3 nBR = readNormal(vUv + vec2( texel.x, -texel.y));
-
-        vec3 gxN = -nTL - 2.0 * nL - nBL + nTR + 2.0 * nR + nBR;
-        vec3 gyN = -nTL - 2.0 * nT - nTR + nBL + 2.0 * nB + nBR;
-        float normalEdge = sqrt(dot(gxN, gxN) + dot(gyN, gyN));
-
-        float edgeD = smoothstep(0.95, 2.00, depthEdge);
-        float edgeN = smoothstep(0.62, 1.15, normalEdge);
-        float distFade = 1.0 - smoothstep(140.0, 420.0, dC);
-        float edge = max(edgeD, edgeN) * distFade;
-
-        // 极轻柔蓝灰线描（绝不产生生硬黑边）
-        vec3 lineCol = col * 0.64 + vec3(0.08, 0.11, 0.20);
-        col = mix(col, lineCol, edge * 0.24);
+      // 1. 轻柔微缩模型移轴景深（仅虚化画面极上下边缘，营造实体沙盘纵深感）
+      if (uTiltShift > 0.5) {
+        float topBlur = smoothstep(0.81, 0.99, vUv.y);
+        float botBlur = smoothstep(0.15, 0.01, vUv.y);
+        float blurAmt = max(topBlur, botBlur);
+        if (blurAmt > 0.01) {
+          vec2 stepUv = (1.0 / max(uResolution, vec2(1.0))) * (2.6 * blurAmt);
+          vec3 bCol = col * 0.28;
+          bCol += texture2D(tDiffuse, clamp(vUv + vec2(stepUv.x, stepUv.y), 0.001, 0.999)).rgb * 0.18;
+          bCol += texture2D(tDiffuse, clamp(vUv + vec2(-stepUv.x, stepUv.y), 0.001, 0.999)).rgb * 0.18;
+          bCol += texture2D(tDiffuse, clamp(vUv + vec2(stepUv.x, -stepUv.y), 0.001, 0.999)).rgb * 0.18;
+          bCol += texture2D(tDiffuse, clamp(vUv + vec2(-stepUv.x, -stepUv.y), 0.001, 0.999)).rgb * 0.18;
+          col = mix(col, bCol, blurAmt * 0.85);
+        }
       }
 
-      // 塞尔达动漫调色：饱和度提升 + 高光暖化 + 柔和边缘暗角
+      // 2. 12 采样旋转 Poisson SSAO 环境光遮蔽（仅针对真实接触角/墙脚/桥洞暗部，严格截断远距防黑晕）
+      if (uOutlineEnabled > 0.5) {
+        float dC = readLinearDepth(vUv);
+        if (dC > 2.2 && dC < 440.0) {
+          float angle = fract(sin(dot(vUv * uResolution, vec2(12.9898, 78.233))) * 43758.5453) * 6.2831853;
+          float cs = cos(angle);
+          float sn = sin(angle);
+          float aspect = uResolution.x / max(uResolution.y, 1.0);
+          float rad = clamp(18.0 / max(dC, 8.0), 0.0045, 0.022);
+          float occ = 0.0;
+
+          vec2 taps[12];
+          taps[0]  = vec2( 0.35,  0.12);
+          taps[1]  = vec2(-0.28,  0.34);
+          taps[2]  = vec2(-0.42, -0.18);
+          taps[3]  = vec2( 0.16, -0.44);
+          taps[4]  = vec2( 0.68,  0.42);
+          taps[5]  = vec2(-0.56,  0.58);
+          taps[6]  = vec2(-0.74, -0.35);
+          taps[7]  = vec2( 0.52, -0.66);
+          taps[8]  = vec2( 0.92, -0.14);
+          taps[9]  = vec2(-0.12,  0.94);
+          taps[10] = vec2(-0.88,  0.22);
+          taps[11] = vec2( 0.24,  0.88);
+
+          for (int i = 0; i < 12; i++) {
+            vec2 o = taps[i];
+            vec2 ro = vec2(o.x * cs - o.y * sn, o.x * sn + o.y * cs) * rad;
+            ro.x /= aspect;
+            vec2 sUv = clamp(vUv + ro, vec2(0.001), vec2(0.999));
+            float dS = readLinearDepth(sUv);
+            if (dS < 1800.0) {
+              float diff = dC - dS;
+              float contrib = smoothstep(0.18, 0.65, diff) * (1.0 - smoothstep(2.4, 7.8, diff));
+              occ += contrib;
+            }
+          }
+
+          float ao = clamp(occ / 7.5, 0.0, 1.0);
+          float aoFade = smoothstep(2.2, 5.5, dC) * (1.0 - smoothstep(250.0, 440.0, dC));
+          vec3 aoTint = mix(col * vec3(0.56, 0.62, 0.78), col * 0.68, uNightFactor);
+          col = mix(col, aoTint, ao * aoFade * 0.44);
+        }
+      }
+
+      // 3. 柔光微缩调色：清亮饱和度微抬 + 阳光暖吻高光 + 极轻柔边缘暗角
       float luma = dot(col, vec3(0.299, 0.587, 0.114));
-      col = mix(vec3(luma), col, 1.12);
-      col += vec3(0.025, 0.015, -0.010) * smoothstep(0.55, 0.95, luma) * (1.0 - uNightFactor);
+      col = mix(vec3(luma), col, 1.08);
+      col += vec3(0.020, 0.014, -0.008) * smoothstep(0.58, 0.95, luma) * (1.0 - uNightFactor);
 
       vec2 centered = vUv - 0.5;
-      float vignette = 1.0 - dot(centered, centered) * 0.28;
-      col *= mix(1.0, clamp(vignette, 0.72, 1.0), 0.52);
+      float vignette = 1.0 - dot(centered, centered) * 0.22;
+      col *= mix(1.0, clamp(vignette, 0.78, 1.0), 0.48);
 
       gl_FragColor = vec4(max(col, vec3(0.0)), sceneSample.a);
     }
@@ -106,9 +124,9 @@ const ToonCompositeShader = {
 };
 
 /**
- * 塞尔达风格化后处理管线：
- * 1. Layer 0 法线+深度预渲染 -> ToonCompositePass 3x3 Sobel 柔和彩色描边 + 动漫调色
- * 2. 克制 Bloom + 动态对焦 BokehPass + OutputPass
+ * 柔光 PBR 微缩模型后处理管线：
+ * 1. 全景深度预渲染 -> ToonCompositePass 12-tap SSAO 环境光遮蔽 + 微缩移轴虚化 + 柔光调色
+ * 2. 克制 Bloom + OutputPass
  */
 export class PostProcessingPipeline {
   public readonly composer: EffectComposer;
@@ -120,6 +138,7 @@ export class PostProcessingPipeline {
 
   private readonly normalMat = new THREE.MeshNormalMaterial();
   private gBuffer: THREE.WebGLRenderTarget;
+  private aoSkipObjects: THREE.Object3D[] = [];
   private outlineScale = 1.0;
   private dofEnabled = true;
   private viewportW = 1440;
@@ -151,7 +170,7 @@ export class PostProcessingPipeline {
     this.toonPass.uniforms['uCameraFar'].value = camera.far;
     this.composer.addPass(this.toonPass);
 
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.12, 0.35, 0.95);
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.14, 0.42, 0.92);
     this.composer.addPass(this.bloomPass);
 
     this.bokehPass = new BokehPass(scene, camera, {
@@ -159,10 +178,15 @@ export class PostProcessingPipeline {
       aperture: 0.000052,
       maxblur: 0.0018,
     });
+    this.bokehPass.enabled = false;
     this.composer.addPass(this.bokehPass);
 
     this.outputPass = new OutputPass();
     this.composer.addPass(this.outputPass);
+  }
+
+  public setAoSkipObjects(objs: THREE.Object3D[]): void {
+    this.aoSkipObjects = objs;
   }
 
   private createGBuffer(w: number, h: number): THREE.WebGLRenderTarget {
@@ -201,28 +225,23 @@ export class PostProcessingPipeline {
 
   public setDofEnabled(enabled: boolean): void {
     this.dofEnabled = enabled;
-    this.bokehPass.enabled = enabled;
+    this.bokehPass.enabled = false;
+    this.toonPass.uniforms['uTiltShift'].value = enabled ? 1.0 : 0.0;
   }
 
   public isDofEnabled(): boolean {
     return this.dofEnabled;
   }
 
-  public update(focusDistance: number, nightFactor: number): void {
+  public update(_focusDistance: number, nightFactor: number): void {
     this.toonPass.uniforms['uNightFactor'].value = nightFactor;
     this.toonPass.uniforms['uCameraNear'].value = this.camera.near;
     this.toonPass.uniforms['uCameraFar'].value = this.camera.far;
-
-    if (this.dofEnabled) {
-      const uniforms = this.bokehPass.uniforms as Record<string, THREE.IUniform>;
-      uniforms['focus'].value = THREE.MathUtils.clamp(focusDistance, 15, 220);
-      uniforms['aperture'].value = 0.000052;
-      uniforms['maxblur'].value = 0.0018;
-    }
+    this.toonPass.uniforms['uTiltShift'].value = this.dofEnabled ? 1.0 : 0.0;
 
     const nightT = THREE.MathUtils.smoothstep(nightFactor, 0.4, 0.95);
-    this.bloomPass.strength = THREE.MathUtils.lerp(0.12, 0.35, nightT);
-    this.bloomPass.threshold = THREE.MathUtils.lerp(0.95, 0.85, nightT);
+    this.bloomPass.strength = THREE.MathUtils.lerp(0.14, 0.34, nightT);
+    this.bloomPass.threshold = THREE.MathUtils.lerp(0.92, 0.85, nightT);
     this.bloomPass.enabled = this.bloomPass.strength > 0.01;
   }
 
@@ -237,14 +256,20 @@ export class PostProcessingPipeline {
   }
 
   public render(): void {
-    // 1. 仅 Layer 0 法线+深度预渲染（天空/云/草海/水面/雨丝放 Layer 1 不参与描边）
+    // 1. 渲染全场景实体深度至 gBuffer（跳过天空/云/星空/水体）供 SSAO 环境光遮蔽使用
     const prevTarget = this.renderer.getRenderTarget();
     const prevOverride = this.scene.overrideMaterial;
     const prevBg = this.scene.background;
     const prevFog = this.scene.fog;
     const prevMask = this.camera.layers.mask;
+    const prevVis = this.aoSkipObjects.map((o) => o.visible);
 
-    this.camera.layers.set(0);
+    for (let i = 0; i < this.aoSkipObjects.length; i++) {
+      this.aoSkipObjects[i].visible = false;
+    }
+
+    this.camera.layers.enable(0);
+    this.camera.layers.enable(1);
     this.scene.overrideMaterial = this.normalMat;
     this.scene.background = null;
     this.scene.fog = null;
@@ -253,6 +278,9 @@ export class PostProcessingPipeline {
     this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
 
+    for (let i = 0; i < this.aoSkipObjects.length; i++) {
+      this.aoSkipObjects[i].visible = prevVis[i];
+    }
     this.camera.layers.mask = prevMask;
     this.scene.overrideMaterial = prevOverride;
     this.scene.background = prevBg;
