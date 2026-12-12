@@ -300,9 +300,9 @@ export class DroneController {
       this.rotorDiscs[i].rotation.y -= dir * 12 * dt;
     }
 
-    // 1. 计算飞行控制输入
+    // 1. 计算飞行控制输入（right = fwd × up，确保 D/→ 右飞、A/← 左飞符合屏幕方向）
     this.fwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)).normalize();
-    this.right.set(this.fwd.z, 0, -this.fwd.x).normalize();
+    this.right.set(-this.fwd.z, 0, this.fwd.x).normalize();
 
     let inFwd = 0;
     let inRight = 0;
@@ -397,7 +397,7 @@ export class DroneController {
     const localRightVel = this.velocity.x * this.right.x + this.velocity.z * this.right.z;
 
     this.bodyPitch = THREE.MathUtils.lerp(this.bodyPitch, THREE.MathUtils.clamp(localFwdVel * 0.013, -0.34, 0.34), Math.min(1, dt * 8));
-    this.bodyRoll = THREE.MathUtils.lerp(this.bodyRoll, THREE.MathUtils.clamp(-localRightVel * 0.015, -0.36, 0.36), Math.min(1, dt * 8));
+    this.bodyRoll = THREE.MathUtils.lerp(this.bodyRoll, THREE.MathUtils.clamp(localRightVel * 0.015, -0.36, 0.36), Math.min(1, dt * 8));
 
     this.group.position.set(this.position.x, this.position.y + hoverBob, this.position.z);
     this.group.rotation.y = this.yaw;

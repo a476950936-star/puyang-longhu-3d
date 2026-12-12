@@ -11,9 +11,10 @@ import { DroneController, type DroneCameraMode } from './zelda/drone';
 import { DroneHud } from './zelda/droneHud';
 import { CinemaDirector } from './camera/cinemaDirector';
 import { LandscapeVideoRecorder } from './camera/videoRecorder';
-import { RightControlDock, type QualityTier } from './ui/rightDock';
+import { RightControlDock, type DockSection, type QualityTier } from './ui/rightDock';
 import { LanternModal } from './ui/lanternModal';
 import { decodeLanternsFromParam, type LanternKind, type LanternStyleIndex } from './zelda/lanterns';
+import { FIREWORK_STYLE_LABELS } from './zelda/fireworks';
 import type { DrivableBoatKind } from './zelda/player';
 
 interface QualityConfig {
@@ -64,6 +65,7 @@ function bootstrap(): void {
   let fogScale = 1.0;
   let rainEnabled = params.get('rain') === '1';
   let activePreset = initialView;
+  let activeSection: DockSection = 'overview';
   let playMode = false;
   let droneMode = false;
   const seasonSystem = new SeasonSystem(initialSeason);
@@ -133,21 +135,55 @@ function bootstrap(): void {
   longhuScene.player.bindAudio(ambientAudio);
   drone.bindAudio(ambientAudio);
 
-  function snapThirdPersonCamera(dist = 15, height = 6.8): void {
+  function snapThirdPersonCamera(dist = 15, height = 5.0): void {
     const p = longhuScene.player.position;
     const camPos = new THREE.Vector3(p.x + 8.5, p.y + height, p.z + dist * 0.85);
-    const lookTarget = new THREE.Vector3(p.x, p.y + 1.85, p.z);
+    const lookTarget = new THREE.Vector3(p.x, p.y + 2.6, p.z);
     director.snapToPose(camPos, lookTarget);
   }
 
   function syncAllDockModes(): void {
     rightDock.sync({
+      activeSection,
       droneMode,
       bikeMode: playMode && longhuScene.player.isRidingBike(),
       boatMode: playMode && longhuScene.player.isDrivingBoat(),
+      activeBoatKind: longhuScene.player.getBoatKind(),
       playMode,
       cinemaEnabled: director.isAutoCinema(),
     });
+  }
+
+  function setDockSection(section: DockSection): void {
+    activeSection = section;
+    if (section === 'overview') {
+      if (droneMode) setDroneMode(false);
+      if (playMode) setPlayMode(false);
+      selectPreset(activePreset, false);
+    } else if (!playMode) {
+      setPlayMode(true);
+    } else {
+      syncAllDockModes();
+    }
+  }
+
+  function returnToWalkMode(): void {
+    if (droneMode) setDroneMode(false);
+    if (!playMode) {
+      playMode = true;
+      director.setPlayMode(true);
+      longhuScene.player.setPlayMode(true);
+    }
+    if (longhuScene.player.isRidingBike()) {
+      longhuScene.player.dismountBike();
+    }
+    if (longhuScene.player.isDrivingBoat()) {
+      longhuScene.player.toggleBoatFromToolbar();
+    }
+    activeSection = 'play';
+    snapThirdPersonCamera();
+    syncAllDockModes();
+    playHud.sync(longhuScene.player.getSnapshot());
   }
 
   function setDroneMode(enabled: boolean): void {
@@ -155,6 +191,7 @@ function bootstrap(): void {
     droneMode = enabled;
     director.setDroneMode(enabled);
     if (enabled) {
+      activeSection = 'play';
       if (longhuScene.player.isRidingBike()) {
         longhuScene.player.dismountBike();
       }
@@ -184,6 +221,7 @@ function bootstrap(): void {
       setDroneMode(false);
     }
     playMode = enabled;
+    activeSection = enabled ? 'play' : 'overview';
     director.setPlayMode(enabled);
     longhuScene.player.setPlayMode(enabled);
     if (enabled) {
@@ -197,6 +235,7 @@ function bootstrap(): void {
     if (droneMode) {
       setDroneMode(false);
     }
+    activeSection = 'play';
     if (!playMode) {
       playMode = true;
       director.setPlayMode(true);
@@ -212,6 +251,7 @@ function bootstrap(): void {
     if (droneMode) {
       setDroneMode(false);
     }
+    activeSection = 'play';
     if (!playMode) {
       playMode = true;
       director.setPlayMode(true);
@@ -263,6 +303,7 @@ function bootstrap(): void {
     if (playMode) {
       setPlayMode(false);
     }
+    activeSection = 'overview';
     const preset = longhuScene.presets.find((p) => p.key === key) ?? longhuScene.presets[0];
     activePreset = preset.key;
     director.setAutoCinema(false);
@@ -279,7 +320,7 @@ function bootstrap(): void {
       if (immediate) director.snapToPose(preset.pos, preset.target);
       else director.flyToPose(preset.pos, preset.target);
     }
-    rightDock.sync({ activePreset, cinemaEnabled: false });
+    rightDock.sync({ activeSection: 'overview', activePreset, cinemaEnabled: false });
   }
 
   function applyViewportSize(): void {
@@ -427,32 +468,37 @@ function bootstrap(): void {
       syncAllDockModes();
       playHud.sync(longhuScene.player.getSnapshot());
     },
-    onSelectBoatKind(kind) {
-      if (longhuScene.player.isDrivingBoat()) {
-        longhuScene.player.setBoatKind(kind);
-      } else {
-        toggleBoatMode(kind);
-      }
-      syncAllDockModes();
-      playHud.sync(longhuScene.player.getSnapshot());
-    },
     onFeedFishBirds() {
       feedFishAndBirds();
+      playHud.showNotice('🍞 已撒出鱼食，浅水鱼群与水鸟正在聚拢！');
     },
     onCycleLightShow() {
-      longhuScene.adminLightShow.cycleProgram();
-    },
-    onOpenLanternModal() {
-      lanternModal.open();
+      const idx = longhuScene.adminLightShow.cycleProgram();
+      playHud.showNotice(`✨ 已切换市政服务中心灯光秀（第 ${idx + 1} 幕）`);
     },
     onFireworkSingle() {
       longhuScene.player.triggerFirework();
+      const st = longhuScene.player.getSnapshot().fireworkStyle;
+      const isNightNow = currentHours < 6 || currentHours >= 18;
+      playHud.showNotice(
+        isNightNow
+          ? `🎆 已燃放【${FIREWORK_STYLE_LABELS[st]}】烟花！`
+          : `🎆 已燃放【${FIREWORK_STYLE_LABELS[st]}】烟花（切至蓝调夜景观赏更璀璨）`
+      );
     },
     onFireworkShow() {
       longhuScene.player.triggerFireworkShow();
+      playHud.showNotice('🎇 盛大烟花连发秀已开启！');
     },
     onSelectFireworkStyle(style) {
       longhuScene.player.setFireworkStyle(style);
+      longhuScene.player.triggerFirework(style);
+      const isNightNow = currentHours < 6 || currentHours >= 18;
+      playHud.showNotice(
+        isNightNow
+          ? `🎆 已燃放【${FIREWORK_STYLE_LABELS[style]}】烟花！`
+          : `🎆 已燃放【${FIREWORK_STYLE_LABELS[style]}】烟花（切至蓝调夜景观赏更璀璨）`
+      );
       playHud.sync(longhuScene.player.getSnapshot());
     },
     onTeleport(place) {
@@ -512,10 +558,12 @@ function bootstrap(): void {
     rightDockEl,
     longhuScene.presets.map((p) => ({ key: p.key, label: p.label, mobileLabel: p.mobileLabel })),
     {
+      activeSection,
       activePreset,
       droneMode,
       bikeMode: false,
       boatMode: false,
+      activeBoatKind: longhuScene.player.getBoatKind(),
       playMode,
       hours: currentHours,
       timePlaying,
@@ -529,8 +577,14 @@ function bootstrap(): void {
       recording: false,
     },
     {
+      onSelectSection(section) {
+        setDockSection(section);
+      },
       onSelectPreset(key) {
         selectPreset(key, false);
+      },
+      onWalkMode() {
+        returnToWalkMode();
       },
       onToggleDroneMode() {
         setDroneMode(!droneMode);
@@ -538,14 +592,17 @@ function bootstrap(): void {
       onToggleBikeMode() {
         toggleBikeMode();
       },
-      onToggleBoatMode() {
-        toggleBoatMode();
+      onSelectBoatKind(kind) {
+        toggleBoatMode(kind);
       },
       onOpenLanternModal() {
         lanternModal.open();
       },
-      onTogglePlayMode() {
-        setPlayMode(!playMode);
+      onFeedFishBirds() {
+        feedFishAndBirds();
+        if (playMode) {
+          playHud.showNotice('🍞 已撒出鱼食，浅水鱼群与水鸟正在聚拢！');
+        }
       },
       onTimeChange(hours) {
         currentHours = hours;
@@ -714,6 +771,7 @@ function bootstrap(): void {
   // 暴露调试句柄（用于自动化截图验证与开发调试）
   (window as unknown as Record<string, unknown>).__longhuApp = {
     setView: (key: string) => selectPreset(key, true),
+    setDockSection: (section: DockSection) => setDockSection(section),
     setTime: (h: number) => {
       currentHours = h;
       todSystem.update(currentHours, true);

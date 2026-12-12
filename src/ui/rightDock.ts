@@ -1,6 +1,8 @@
 import { SEASON_LABELS, SEASON_ORDER } from '../zelda/season';
+import type { DrivableBoatKind } from '../zelda/player';
 
 export type QualityTier = 'smooth' | 'standard' | 'high' | 'ultra';
+export type DockSection = 'overview' | 'play';
 
 export const QUALITY_TIER_LABELS: Record<QualityTier, { label: string; hint: string }> = {
   smooth: { label: '流畅', hint: '流畅档 (DPR <= 1.5 · 1024 阴影)' },
@@ -16,12 +18,14 @@ export interface RightDockPresetItem {
 }
 
 export interface RightDockCallbacks {
+  onSelectSection: (section: DockSection) => void;
   onSelectPreset: (key: string) => void;
+  onWalkMode: () => void;
   onToggleDroneMode: () => void;
   onToggleBikeMode: () => void;
-  onToggleBoatMode: () => void;
+  onSelectBoatKind: (kind: DrivableBoatKind) => void;
   onOpenLanternModal: () => void;
-  onTogglePlayMode: () => void;
+  onFeedFishBirds: () => void;
   onTimeChange: (hours: number) => void;
   onToggleTimePlay: () => void;
   onSeasonChange: (seasonValue: number) => void;
@@ -37,10 +41,12 @@ export interface RightDockCallbacks {
 }
 
 export interface RightDockState {
+  activeSection: DockSection;
   activePreset: string;
   droneMode: boolean;
   bikeMode: boolean;
   boatMode: boolean;
+  activeBoatKind: DrivableBoatKind;
   playMode: boolean;
   hours: number;
   timePlaying: boolean;
@@ -71,20 +77,24 @@ function syncSliderVars(input: HTMLInputElement, textValue?: string): void {
 }
 
 /**
- * 河南濮阳龙湖 · 屏幕右侧垂直居中极简毛玻璃操控栏（电脑端 + 手机竖屏同步靠右）
- * 包含：放飞无人机、骑共享单车、自由游玩、快捷视角、24h 日照、四季、雾效、画质、景深、雨雪、音乐、隐UI(H)、录屏
+ * 河南濮阳龙湖 · 屏幕右侧极简双板块毛玻璃操控栏（电脑端 + 手机竖屏同步靠右）
+ * - 板块 1【区域总览】：龙湖各经典机位视角与全景运镜浏览
+ * - 板块 2【自由游玩】：步行探索、放飞无人机、骑共享单车、小黄鸭/白天鹅/游龙竹筏、放河灯/孔明灯、喂鱼喂鸟
  */
 export class RightControlDock {
+  private readonly tabOverviewBtn: HTMLButtonElement;
+  private readonly tabPlayBtn: HTMLButtonElement;
+  private readonly overviewBody: HTMLDivElement;
+  private readonly playBody: HTMLDivElement;
+
   private readonly presetButtons = new Map<string, HTMLButtonElement>();
+  private readonly walkBtn: HTMLButtonElement;
   private readonly droneBtn: HTMLButtonElement;
   private readonly bikeBtn: HTMLButtonElement;
-  private readonly boatBtn: HTMLButtonElement;
-  private readonly lanternBtn: HTMLButtonElement;
-  private readonly playModeBtn: HTMLButtonElement;
-  private readonly mobileRailDroneBtn: HTMLButtonElement;
-  private readonly mobileRailBikeBtn: HTMLButtonElement;
+  private readonly boatKindButtons = new Map<DrivableBoatKind, HTMLButtonElement>();
+
+  private readonly mobileRailOverviewBtn: HTMLButtonElement;
   private readonly mobileRailPlayBtn: HTMLButtonElement;
-  private readonly mobileRailLanternBtn: HTMLButtonElement;
   private readonly mobileExpandBtn: HTMLButtonElement;
 
   private readonly timeSlider: HTMLInputElement;
@@ -101,13 +111,17 @@ export class RightControlDock {
   private readonly hideUiBtn: HTMLButtonElement;
   private readonly recordBtn: HTMLButtonElement;
 
+  private currentState: RightDockState;
+
   constructor(
     private readonly container: HTMLElement,
     presets: RightDockPresetItem[],
     initialState: RightDockState,
     callbacks: RightDockCallbacks
   ) {
-    // 1. 移动端右侧极简竖向图标轨（默认收起主面板，避免遮挡画面）
+    this.currentState = { ...initialState };
+
+    // 1. 移动端右侧 5 键竖向图标轨（总览 / 游玩 直切 + 放灯 + 控制抽屉）
     const rail = document.createElement('div');
     rail.className = 'mobile-right-rail';
 
@@ -122,29 +136,23 @@ export class RightControlDock {
       this.mobileExpandBtn.classList.toggle('active', expanded);
     });
 
-    this.mobileRailDroneBtn = document.createElement('button');
-    this.mobileRailDroneBtn.type = 'button';
-    this.mobileRailDroneBtn.className = 'rail-btn rail-drone';
-    this.mobileRailDroneBtn.innerHTML = '<span>✈</span><small>航拍</small>';
-    this.mobileRailDroneBtn.addEventListener('click', () => callbacks.onToggleDroneMode());
-
-    this.mobileRailBikeBtn = document.createElement('button');
-    this.mobileRailBikeBtn.type = 'button';
-    this.mobileRailBikeBtn.className = 'rail-btn rail-bike';
-    this.mobileRailBikeBtn.innerHTML = '<span>🚲</span><small>单车</small>';
-    this.mobileRailBikeBtn.addEventListener('click', () => callbacks.onToggleBikeMode());
+    this.mobileRailOverviewBtn = document.createElement('button');
+    this.mobileRailOverviewBtn.type = 'button';
+    this.mobileRailOverviewBtn.className = 'rail-btn rail-overview';
+    this.mobileRailOverviewBtn.innerHTML = '<span>🗺</span><small>总览</small>';
+    this.mobileRailOverviewBtn.addEventListener('click', () => callbacks.onSelectSection('overview'));
 
     this.mobileRailPlayBtn = document.createElement('button');
     this.mobileRailPlayBtn.type = 'button';
     this.mobileRailPlayBtn.className = 'rail-btn rail-play';
-    this.mobileRailPlayBtn.innerHTML = '<span>🏃</span><small>游玩</small>';
-    this.mobileRailPlayBtn.addEventListener('click', () => callbacks.onTogglePlayMode());
+    this.mobileRailPlayBtn.innerHTML = '<span>🎮</span><small>游玩</small>';
+    this.mobileRailPlayBtn.addEventListener('click', () => callbacks.onSelectSection('play'));
 
-    this.mobileRailLanternBtn = document.createElement('button');
-    this.mobileRailLanternBtn.type = 'button';
-    this.mobileRailLanternBtn.className = 'rail-btn rail-lantern';
-    this.mobileRailLanternBtn.innerHTML = '<span>🏮</span><small>放灯</small>';
-    this.mobileRailLanternBtn.addEventListener('click', () => callbacks.onOpenLanternModal());
+    const mobileRailLanternBtn = document.createElement('button');
+    mobileRailLanternBtn.type = 'button';
+    mobileRailLanternBtn.className = 'rail-btn rail-lantern';
+    mobileRailLanternBtn.innerHTML = '<span>🏮</span><small>放灯</small>';
+    mobileRailLanternBtn.addEventListener('click', () => callbacks.onOpenLanternModal());
 
     const railHideBtn = document.createElement('button');
     railHideBtn.type = 'button';
@@ -154,10 +162,9 @@ export class RightControlDock {
 
     rail.append(
       this.mobileExpandBtn,
-      this.mobileRailDroneBtn,
-      this.mobileRailBikeBtn,
+      this.mobileRailOverviewBtn,
       this.mobileRailPlayBtn,
-      this.mobileRailLanternBtn,
+      mobileRailLanternBtn,
       railHideBtn
     );
     this.container.appendChild(rail);
@@ -166,9 +173,66 @@ export class RightControlDock {
     const panel = document.createElement('div');
     panel.className = 'right-dock-panel';
 
-    // 2a. 核心游玩与互动模式（醒目突出）
+    // 2a. 顶部双板块切换栏：【区域总览】 / 【自由游玩】
+    const sectionTabs = document.createElement('div');
+    sectionTabs.className = 'dock-section-tabs';
+
+    this.tabOverviewBtn = document.createElement('button');
+    this.tabOverviewBtn.type = 'button';
+    this.tabOverviewBtn.className = 'dock-tab-btn';
+    this.tabOverviewBtn.textContent = '🗺 区域总览';
+    this.tabOverviewBtn.title = '切换至龙湖各景点视角与全景游览';
+    this.tabOverviewBtn.addEventListener('click', () => callbacks.onSelectSection('overview'));
+
+    this.tabPlayBtn = document.createElement('button');
+    this.tabPlayBtn.type = 'button';
+    this.tabPlayBtn.className = 'dock-tab-btn';
+    this.tabPlayBtn.textContent = '🎮 自由游玩';
+    this.tabPlayBtn.title = '进入自由探索：无人机、单车、小黄鸭/白天鹅、放河灯、喂鱼喂鸟';
+    this.tabPlayBtn.addEventListener('click', () => callbacks.onSelectSection('play'));
+
+    sectionTabs.append(this.tabOverviewBtn, this.tabPlayBtn);
+    panel.appendChild(sectionTabs);
+
+    // 2b. 板块 1：【区域总览】机位角度网格
+    this.overviewBody = document.createElement('div');
+    this.overviewBody.className = 'dock-overview-body';
+
+    const presetGrid = document.createElement('div');
+    presetGrid.className = 'dock-grid-2';
+    for (const p of presets) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.innerHTML = `<span class="label-desktop">${p.mobileLabel}</span><span class="label-mobile">${p.mobileLabel}</span>`;
+      btn.title = p.label;
+      btn.addEventListener('click', () => callbacks.onSelectPreset(p.key));
+      presetGrid.appendChild(btn);
+      this.presetButtons.set(p.key, btn);
+    }
+
+    this.cinemaBtn = document.createElement('button');
+    this.cinemaBtn.type = 'button';
+    this.cinemaBtn.className = 'pill-btn';
+    this.cinemaBtn.textContent = '运镜';
+    this.cinemaBtn.addEventListener('click', () => callbacks.onToggleCinema());
+    presetGrid.appendChild(this.cinemaBtn);
+    this.overviewBody.appendChild(presetGrid);
+    panel.appendChild(this.overviewBody);
+
+    // 2c. 板块 2：【自由游玩】全交互子系统（步行、无人机、单车、鸭鹅龙船、放灯、喂鱼喂鸟）
+    this.playBody = document.createElement('div');
+    this.playBody.className = 'dock-play-body';
+
     const modeSection = document.createElement('div');
     modeSection.className = 'dock-modes';
+
+    this.walkBtn = document.createElement('button');
+    this.walkBtn.type = 'button';
+    this.walkBtn.className = 'pill-btn dock-hero-btn play-mode-btn';
+    this.walkBtn.textContent = '🚶 步行探索';
+    this.walkBtn.title = '第三人称步行/水中自动游泳/钓鱼/烟花';
+    this.walkBtn.addEventListener('click', () => callbacks.onWalkMode());
 
     this.droneBtn = document.createElement('button');
     this.droneBtn.type = 'button';
@@ -184,69 +248,55 @@ export class RightControlDock {
     this.bikeBtn.title = '骑上湖边共享单车沿绿道和拱桥兜风（B 键响铃）';
     this.bikeBtn.addEventListener('click', () => callbacks.onToggleBikeMode());
 
-    this.playModeBtn = document.createElement('button');
-    this.playModeBtn.type = 'button';
-    this.playModeBtn.className = 'pill-btn dock-hero-btn play-mode-btn';
-    this.playModeBtn.textContent = '🏃 自由游玩';
-    this.playModeBtn.title = '切换第三人称开放世界自由探索（跑步/游泳/划船/钓鱼/烟花）';
-    this.playModeBtn.addEventListener('click', () => callbacks.onTogglePlayMode());
+    modeSection.append(this.walkBtn, this.droneBtn, this.bikeBtn);
 
-    const modeRow2 = document.createElement('div');
-    modeRow2.className = 'dock-modes-row-2';
+    const boatTitle = document.createElement('div');
+    boatTitle.className = 'dock-sub-title';
+    boatTitle.textContent = '游船驾驶';
 
-    this.boatBtn = document.createElement('button');
-    this.boatBtn.type = 'button';
-    this.boatBtn.className = 'pill-btn dock-sub-btn boat-btn';
-    this.boatBtn.textContent = '🦆 开小黄鸭';
-    this.boatBtn.title = '亲自驾驶小黄鸭 / 白天鹅 / 游龙竹筏畅游龙湖';
-    this.boatBtn.addEventListener('click', () => callbacks.onToggleBoatMode());
-
-    this.lanternBtn = document.createElement('button');
-    this.lanternBtn.type = 'button';
-    this.lanternBtn.className = 'pill-btn dock-sub-btn lantern-btn';
-    this.lanternBtn.textContent = '🏮 放祈愿灯';
-    this.lanternBtn.title = '放荷花河灯或孔明灯并生成专属祝福链接分享好友';
-    this.lanternBtn.addEventListener('click', () => callbacks.onOpenLanternModal());
-
-    modeRow2.append(this.boatBtn, this.lanternBtn);
-    modeSection.append(this.droneBtn, this.bikeBtn, this.playModeBtn, modeRow2);
-    panel.appendChild(modeSection);
-
-    const div1 = document.createElement('div');
-    div1.className = 'dock-divider';
-    panel.appendChild(div1);
-
-    // 2b. 快捷机位网格（2 列紧凑排列）
-    const presetGrid = document.createElement('div');
-    presetGrid.className = 'dock-grid-2';
-    for (const p of presets) {
+    const boatList = document.createElement('div');
+    boatList.className = 'dock-boat-col';
+    const boatSpecs: Array<{ kind: DrivableBoatKind; text: string }> = [
+      { kind: 'duck', text: '🦆 开小黄鸭船' },
+      { kind: 'swan', text: '🦢 开白天鹅船' },
+      { kind: 'dragon_raft', text: '🐉 开游龙竹筏' },
+    ];
+    for (const bs of boatSpecs) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'pill-btn';
-      btn.innerHTML = `<span class="label-desktop">${p.mobileLabel}</span><span class="label-mobile">${p.mobileLabel}</span>`;
-      btn.title = p.label;
-      const active = p.key === initialState.activePreset;
-      btn.setAttribute('aria-pressed', String(active));
-      if (active) btn.classList.add('active');
-      btn.addEventListener('click', () => callbacks.onSelectPreset(p.key));
-      presetGrid.appendChild(btn);
-      this.presetButtons.set(p.key, btn);
+      btn.className = 'pill-btn dock-sub-btn boat-btn';
+      btn.textContent = bs.text;
+      btn.addEventListener('click', () => callbacks.onSelectBoatKind(bs.kind));
+      this.boatKindButtons.set(bs.kind, btn);
+      boatList.appendChild(btn);
     }
 
-    this.cinemaBtn = document.createElement('button');
-    this.cinemaBtn.type = 'button';
-    this.cinemaBtn.className = 'pill-btn';
-    this.cinemaBtn.textContent = '运镜';
-    this.cinemaBtn.classList.toggle('active', initialState.cinemaEnabled);
-    this.cinemaBtn.addEventListener('click', () => callbacks.onToggleCinema());
-    presetGrid.appendChild(this.cinemaBtn);
-    panel.appendChild(presetGrid);
+    const lakeRow = document.createElement('div');
+    lakeRow.className = 'dock-modes-row-2';
+
+    const lanternBtn = document.createElement('button');
+    lanternBtn.type = 'button';
+    lanternBtn.className = 'pill-btn dock-sub-btn lantern-btn';
+    lanternBtn.textContent = '🏮 放河灯';
+    lanternBtn.title = '放荷花河灯或孔明灯并生成专属祝福链接分享好友';
+    lanternBtn.addEventListener('click', () => callbacks.onOpenLanternModal());
+
+    const feedBtn = document.createElement('button');
+    feedBtn.type = 'button';
+    feedBtn.className = 'pill-btn dock-sub-btn feed-dock-btn';
+    feedBtn.textContent = '🍞 喂鱼鸟';
+    feedBtn.title = '向湖中抛洒鱼食，吸引浅水鱼群与湖心岛白鸟聚拢 (快捷键 C)';
+    feedBtn.addEventListener('click', () => callbacks.onFeedFishBirds());
+
+    lakeRow.append(lanternBtn, feedBtn);
+    this.playBody.append(modeSection, boatTitle, boatList, lakeRow);
+    panel.appendChild(this.playBody);
 
     const div2 = document.createElement('div');
     div2.className = 'dock-divider';
     panel.appendChild(div2);
 
-    // 2c. 24h 日照 / 四季 / 雾浓度滑块组
+    // 2d. 共享环境与画质控制（日照 / 四季 / 雾 / 画质）
     const slidersSection = document.createElement('div');
     slidersSection.className = 'dock-sliders';
 
@@ -347,7 +397,6 @@ export class RightControlDock {
     div3.className = 'dock-divider';
     panel.appendChild(div3);
 
-    // 2d. 功能开关 2 列网格
     const utilGrid = document.createElement('div');
     utilGrid.className = 'dock-grid-2';
 
@@ -361,7 +410,6 @@ export class RightControlDock {
     this.dofBtn.type = 'button';
     this.dofBtn.className = 'pill-btn';
     this.dofBtn.textContent = '景深';
-    this.dofBtn.classList.toggle('active', initialState.dofEnabled);
     this.dofBtn.addEventListener('click', () => callbacks.onToggleDof());
 
     this.rainBtn = document.createElement('button');
@@ -374,7 +422,6 @@ export class RightControlDock {
     this.bgmBtn.type = 'button';
     this.bgmBtn.className = 'pill-btn';
     this.bgmBtn.textContent = '音乐';
-    this.bgmBtn.classList.toggle('active', initialState.bgmEnabled);
     this.bgmBtn.addEventListener('click', () => callbacks.onToggleBgm());
 
     this.hideUiBtn = document.createElement('button');
@@ -405,32 +452,43 @@ export class RightControlDock {
   }
 
   public sync(state: Partial<RightDockState>): void {
-    if (typeof state.activePreset === 'string') {
-      this.presetButtons.forEach((btn, key) => {
-        const active = key === state.activePreset;
-        btn.classList.toggle('active', active);
-        btn.setAttribute('aria-pressed', String(active));
-      });
-    }
-    if (typeof state.droneMode === 'boolean') {
-      this.droneBtn.classList.toggle('active', state.droneMode);
-      this.droneBtn.textContent = state.droneMode ? '✈ 收起无人机' : '✈ 放飞无人机';
-      this.mobileRailDroneBtn.classList.toggle('active', state.droneMode);
-    }
-    if (typeof state.bikeMode === 'boolean') {
-      this.bikeBtn.classList.toggle('active', state.bikeMode);
-      this.bikeBtn.textContent = state.bikeMode ? '🚲 下车停放' : '🚲 骑共享单车';
-      this.mobileRailBikeBtn.classList.toggle('active', state.bikeMode);
-    }
-    if (typeof state.boatMode === 'boolean') {
-      this.boatBtn.classList.toggle('active', state.boatMode);
-      this.boatBtn.textContent = state.boatMode ? '🦆 靠岸下船' : '🦆 开小黄鸭';
-    }
-    if (typeof state.playMode === 'boolean') {
-      this.playModeBtn.classList.toggle('active', state.playMode);
-      this.playModeBtn.textContent = state.playMode ? '🏃 退出游玩' : '🏃 自由游玩';
-      this.mobileRailPlayBtn.classList.toggle('active', state.playMode);
-    }
+    Object.assign(this.currentState, state);
+    const s = this.currentState;
+
+    const isOverview = s.activeSection === 'overview';
+    this.tabOverviewBtn.classList.toggle('active', isOverview);
+    this.tabPlayBtn.classList.toggle('active', !isOverview);
+    this.overviewBody.hidden = !isOverview;
+    this.playBody.hidden = isOverview;
+    this.mobileRailOverviewBtn.classList.toggle('active', isOverview);
+    this.mobileRailPlayBtn.classList.toggle('active', !isOverview);
+
+    this.presetButtons.forEach((btn, key) => {
+      const active = key === s.activePreset && isOverview;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+
+    const isWalking = s.playMode && !s.droneMode && !s.bikeMode && !s.boatMode;
+    this.walkBtn.classList.toggle('active', isWalking);
+
+    this.droneBtn.classList.toggle('active', s.droneMode);
+    this.droneBtn.textContent = s.droneMode ? '✈ 收起无人机' : '✈ 放飞无人机';
+
+    this.bikeBtn.classList.toggle('active', s.bikeMode);
+    this.bikeBtn.textContent = s.bikeMode ? '🚲 下车停放' : '🚲 骑共享单车';
+
+    const boatTitles: Record<DrivableBoatKind, string> = {
+      duck: '🦆 开小黄鸭船',
+      swan: '🦢 开白天鹅船',
+      dragon_raft: '🐉 开游龙竹筏',
+    };
+    this.boatKindButtons.forEach((btn, kind) => {
+      const isDrivingThis = s.boatMode && s.activeBoatKind === kind;
+      btn.classList.toggle('active', isDrivingThis);
+      btn.textContent = isDrivingThis ? '⚓ 靠岸下船' : boatTitles[kind];
+    });
+
     if (typeof state.hours === 'number') {
       const formatted = formatHours(state.hours);
       this.timeSlider.value = state.hours.toFixed(2);
@@ -448,24 +506,14 @@ export class RightControlDock {
       syncSliderVars(this.seasonSlider, label);
       this.rainBtn.textContent = state.seasonValue >= 2.5 ? '雪景' : '雨景';
     }
-    if (typeof state.dofEnabled === 'boolean') {
-      this.dofBtn.classList.toggle('active', state.dofEnabled);
-    }
-    if (typeof state.rainEnabled === 'boolean') {
-      this.rainBtn.classList.toggle('active', state.rainEnabled);
-    }
-    if (typeof state.cinemaEnabled === 'boolean') {
-      this.cinemaBtn.classList.toggle('active', state.cinemaEnabled);
-    }
+    this.dofBtn.classList.toggle('active', s.dofEnabled);
+    this.rainBtn.classList.toggle('active', s.rainEnabled);
+    this.cinemaBtn.classList.toggle('active', s.cinemaEnabled);
     if (state.qualityTier) {
       this.applyQualityVisual(state.qualityTier);
     }
-    if (typeof state.bgmEnabled === 'boolean') {
-      this.bgmBtn.classList.toggle('active', state.bgmEnabled);
-    }
-    if (typeof state.recording === 'boolean') {
-      this.recordBtn.textContent = state.recording ? '■ 停止' : '● 录屏';
-      this.recordBtn.classList.toggle('active', state.recording);
-    }
+    this.bgmBtn.classList.toggle('active', s.bgmEnabled);
+    this.recordBtn.textContent = s.recording ? '■ 停止' : '● 录屏';
+    this.recordBtn.classList.toggle('active', s.recording);
   }
 }

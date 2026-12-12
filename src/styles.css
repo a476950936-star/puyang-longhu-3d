@@ -187,7 +187,7 @@ body.ui-hidden #brand-header {
 }
 
 .right-dock-panel {
-  width: 158px;
+  width: 172px;
   max-height: calc(100vh - 36px);
   overflow-y: auto;
   scrollbar-width: none;
@@ -207,6 +207,59 @@ body.ui-hidden #brand-header {
   display: none;
 }
 
+.dock-section-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 12px;
+  background: rgba(8, 12, 20, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+.dock-tab-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 5px 2px;
+  border-radius: 9px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.dock-tab-btn.active {
+  background: rgba(244, 184, 106, 0.28);
+  border-color: rgba(255, 214, 130, 0.72);
+  color: #fff9eb;
+}
+
+.dock-overview-body[hidden],
+.dock-play-body[hidden] {
+  display: none;
+}
+
+.dock-play-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dock-sub-title {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.62);
+  padding: 2px 4px 0;
+}
+
+.dock-boat-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .dock-modes {
   display: flex;
   flex-direction: column;
@@ -223,6 +276,17 @@ body.ui-hidden #brand-header {
   padding: 5px 4px;
   font-size: 11px;
   font-weight: 600;
+}
+
+.pill-btn.feed-dock-btn {
+  border-color: rgba(114, 218, 178, 0.42);
+  background: rgba(82, 208, 152, 0.10);
+  color: #cfffea;
+}
+
+.pill-btn.feed-dock-btn:hover {
+  background: rgba(82, 208, 152, 0.26);
+  border-color: rgba(114, 238, 182, 0.85);
 }
 
 .pill-btn.boat-btn {
@@ -534,6 +598,11 @@ input[type='range'].capsule-slider::-moz-range-thumb {
     border-color: rgba(253, 224, 71, 0.9);
   }
 
+  .rail-btn.rail-overview.active {
+    background: rgba(244, 184, 106, 0.30);
+    border-color: rgba(255, 214, 130, 0.88);
+  }
+
   .rail-btn.rail-play.active {
     background: rgba(82, 208, 152, 0.30);
     border-color: rgba(114, 238, 182, 0.85);
@@ -546,7 +615,7 @@ input[type='range'].capsule-slider::-moz-range-thumb {
 
   .right-dock-panel {
     display: none;
-    width: 152px;
+    width: 164px;
     max-height: calc(100vh - 110px);
   }
 
@@ -637,12 +706,13 @@ body.play-mode-active #play-hud {
   left: 50%;
   bottom: max(18px, env(safe-area-inset-bottom));
   transform: translateX(-50%);
+  width: max-content;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
   pointer-events: none;
-  max-width: calc(100vw - 120px);
+  max-width: calc(100vw - 210px);
 }
 
 .play-context-row,
@@ -709,6 +779,36 @@ body.play-mode-active #play-hud {
   font-weight: 600;
 }
 
+.play-fw-label {
+  font-size: 11px;
+  color: #ffe8b8;
+  font-weight: 600;
+  white-space: nowrap;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+}
+
+.play-notice-toast {
+  position: fixed;
+  top: 15%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 7px 16px;
+  border-radius: 999px;
+  background: rgba(16, 22, 34, 0.86);
+  border: 1px solid rgba(255, 214, 126, 0.72);
+  backdrop-filter: blur(12px);
+  color: #fff8e6;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42);
+  z-index: 36;
+}
+
+.play-notice-toast[hidden] {
+  display: none;
+}
+
 .play-hint-line {
   font-size: 11px;
   color: rgba(255, 255, 255, 0.84);
@@ -754,8 +854,22 @@ body.bike-mode-active .touch-bell-btn {
     max-width: calc(100vw - 74px);
   }
   .play-action-wrap {
-    bottom: 14px;
-    max-width: calc(100vw - 76px);
+    bottom: 10px;
+    width: calc(100vw - 24px);
+    max-width: calc(100vw - 24px);
+    gap: 5px;
+  }
+  .play-context-row,
+  .play-fw-row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+    justify-content: flex-start;
+    scrollbar-width: none;
+  }
+  .play-context-row::-webkit-scrollbar,
+  .play-fw-row::-webkit-scrollbar {
+    display: none;
   }
   .play-hint-line {
     display: none;
@@ -768,10 +882,10 @@ body.bike-mode-active .touch-bell-btn {
   }
   .joy-base {
     position: fixed;
-    left: 16px;
-    bottom: 92px;
-    width: 88px;
-    height: 88px;
+    left: 12px;
+    bottom: 98px;
+    width: 82px;
+    height: 82px;
     border-radius: 50%;
     background: rgba(18, 24, 34, 0.46);
     border: 1px solid rgba(255, 255, 255, 0.28);
@@ -782,18 +896,18 @@ body.bike-mode-active .touch-bell-btn {
     touch-action: none;
   }
   .joy-knob {
-    width: 36px;
-    height: 36px;
+    width: 34px;
+    height: 34px;
     border-radius: 50%;
     background: rgba(255, 255, 255, 0.84);
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
   }
   .touch-jump-btn {
     position: fixed;
-    right: 68px;
-    bottom: 98px;
-    width: 62px;
-    height: 62px;
+    right: 66px;
+    bottom: 104px;
+    width: 58px;
+    height: 58px;
     border-radius: 50%;
     border: 1px solid rgba(255, 214, 126, 0.72);
     background: rgba(18, 24, 34, 0.65);
@@ -804,8 +918,8 @@ body.bike-mode-active .touch-bell-btn {
   }
   .touch-bell-btn {
     position: fixed;
-    right: 68px;
-    bottom: 170px;
+    right: 66px;
+    bottom: 172px;
     width: 56px;
     height: 38px;
     border-radius: 999px;

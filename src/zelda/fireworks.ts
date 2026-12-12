@@ -118,7 +118,7 @@ export class FireworkSystem {
 
     const mat = new THREE.PointsMaterial({
       map: createSparkTexture(),
-      size: 2.65,
+      size: 3.15,
       vertexColors: true,
       transparent: true,
       opacity: 1.0,
@@ -150,12 +150,12 @@ export class FireworkSystem {
     slot.active = true;
     slot.pos.copy(origin);
     slot.age = 0;
-    slot.fuse = style === 'dragon' ? 1.05 : 0.92 + Math.random() * 0.2;
+    slot.fuse = style === 'dragon' ? 0.72 : 0.66 + Math.random() * 0.1;
     slot.style = style;
     slot.trailAccum = 0;
 
-    const upSpeed = 27 + Math.random() * 6;
-    slot.vel.set((Math.random() - 0.5) * 4.5, upSpeed, (Math.random() - 0.5) * 4.5);
+    const upSpeed = 17.5 + Math.random() * 2.5;
+    slot.vel.set((Math.random() - 0.5) * 3.0, upSpeed, (Math.random() - 0.5) * 3.0);
 
     if (style === 'willow') slot.color.set('#ffd978');
     else if (style === 'heart') slot.color.set('#ff5c96');

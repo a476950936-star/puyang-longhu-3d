@@ -683,9 +683,9 @@ export class PlayerController {
     const launchPos = onIsl
       ? ISLAND_PLAZA_FIREWORK.clone()
       : new THREE.Vector3(
-          this.position.x + Math.sin(this.yaw) * 6.0,
+          this.position.x + Math.sin(this.yaw) * 26.0,
           Math.max(WATER_LEVEL + 0.5, this.position.y + 0.8),
-          this.position.z + Math.cos(this.yaw) * 6.0
+          this.position.z + Math.cos(this.yaw) * 26.0
         );
     this.fireworks.launch(launchPos, s, this.audioRef ?? undefined);
     this.celebrateTimer = 1.1;
@@ -696,9 +696,9 @@ export class PlayerController {
     const launchPos = onIsl
       ? ISLAND_PLAZA_FIREWORK.clone()
       : new THREE.Vector3(
-          this.position.x + Math.sin(this.yaw) * 8.0,
+          this.position.x + Math.sin(this.yaw) * 26.0,
           Math.max(WATER_LEVEL + 0.5, this.position.y + 0.8),
-          this.position.z + Math.cos(this.yaw) * 8.0
+          this.position.z + Math.cos(this.yaw) * 26.0
         );
     this.fireworks.startShow(launchPos, this.audioRef ?? undefined);
     this.celebrateTimer = 1.6;
