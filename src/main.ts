@@ -13,6 +13,8 @@ import { CinemaDirector } from './camera/cinemaDirector';
 import { LandscapeVideoRecorder } from './camera/videoRecorder';
 import { RightControlDock, type DockSection, type QualityTier } from './ui/rightDock';
 import { LanternModal } from './ui/lanternModal';
+import { MultiplayerPanel } from './ui/multiplayerPanel';
+import { HERO_PALETTES, MP_EMOTES, MultiplayerClient, type MpEmoteId } from './multiplayer/multiplayerClient';
 import { decodeLanternsFromParam, type LanternKind, type LanternStyleIndex } from './zelda/lanterns';
 import { FIREWORK_STYLE_LABELS } from './zelda/fireworks';
 import type { DrivableBoatKind } from './zelda/player';
@@ -119,12 +121,16 @@ function bootstrap(): void {
   // 5. 构建龙湖开放世界 + 四旋翼无人机
   const longhuScene = createLonghuWorld();
   scene.add(longhuScene.root);
-  postPipeline.setAoSkipObjects([
-    todSystem.skyDome,
-    todSystem.cloudRing,
-    todSystem.starField,
-    ...longhuScene.aoSkipObjects,
-  ]);
+  function refreshAoSkipObjects(): void {
+    postPipeline.setAoSkipObjects([
+      todSystem.skyDome,
+      todSystem.cloudRing,
+      todSystem.starField,
+      ...longhuScene.aoSkipObjects,
+      ...longhuScene.remotePlayers.aoSkipObjects,
+    ]);
+  }
+  refreshAoSkipObjects();
 
   const drone = new DroneController(renderer.domElement);
   scene.add(drone.group);
@@ -152,6 +158,7 @@ function bootstrap(): void {
       flashlightOn: playMode && longhuScene.player.isFlashlightOn(),
       activeBoatKind: longhuScene.player.getBoatKind(),
       playMode,
+      onlineCount: multiplayer ? multiplayer.getSnapshot().onlineCount : 1,
       cinemaEnabled: director.isAutoCinema(),
     });
   }
@@ -272,8 +279,20 @@ function bootstrap(): void {
     const origin = playMode ? longhuScene.player.position : new THREE.Vector3(78, 1.3, 46);
     const yaw = playMode ? longhuScene.player.heroGroup.rotation.y : Math.PI;
     longhuScene.feeding.throwFood(origin, yaw, ambientAudio);
+    multiplayer.sendEvent({ kind: 'feed', x: origin.x, y: origin.y, z: origin.z, yaw });
   }
   longhuScene.player.setFeedHandler(feedFishAndBirds);
+  longhuScene.player.setMultiplayerEventHandlers({
+    onFirework(pos, style) {
+      multiplayer.sendEvent({ kind: 'firework', x: pos.x, y: pos.y, z: pos.z, style });
+    },
+    onFireworkShow(pos) {
+      multiplayer.sendEvent({ kind: 'firework_show', x: pos.x, y: pos.y, z: pos.z });
+    },
+    onBikeBell(pos) {
+      multiplayer.sendEvent({ kind: 'bike_bell', x: pos.x, z: pos.z });
+    },
+  });
 
   function toggleFlashlightHunt(forceOn?: boolean): void {
     if (droneMode) setDroneMode(false);
@@ -468,8 +487,131 @@ function bootstrap(): void {
     }
   });
 
-  // 7. 游玩 HUD、无人机取景 HUD、祈愿放灯弹窗与右侧悬浮操控栏
+  // 7. 游玩 HUD、无人机取景 HUD、祈愿放灯弹窗、多人联机面板与右侧悬浮操控栏
   const appEl = document.getElementById('app')!;
+  let multiplayerPanel!: MultiplayerPanel;
+  let rightDock!: RightControlDock;
+  const multiplayer: MultiplayerClient = new MultiplayerClient(params.get('room'), {
+    onPeerState(peer, isNew) {
+      longhuScene.remotePlayers.syncPeerState(peer);
+      if (isNew) {
+        refreshAoSkipObjects();
+        ambientAudio.playSocialPing();
+      }
+    },
+    onPeerLeave(peerId) {
+      longhuScene.remotePlayers.removePeer(peerId);
+      refreshAoSkipObjects();
+    },
+    onPeerChat(peerId, _name, _colorIdx, message) {
+      longhuScene.remotePlayers.setPeerChat(peerId, message);
+      ambientAudio.playSocialPing();
+    },
+    onPeerEmote(peerId, _name, _colorIdx, emote) {
+      longhuScene.remotePlayers.triggerPeerEmote(peerId, emote);
+      ambientAudio.playSocialPing();
+    },
+    onPeerEvent(_peerId, peerName, ev) {
+      if (ev.kind === 'firework') {
+        longhuScene.fireworks.launch(new THREE.Vector3(ev.x, ev.y, ev.z), ev.style, ambientAudio);
+        multiplayer.pushSystemFeed(`🎆 ${peerName} 燃放了【${FIREWORK_STYLE_LABELS[ev.style]}】烟花`);
+      } else if (ev.kind === 'firework_show') {
+        longhuScene.fireworks.startShow(new THREE.Vector3(ev.x, ev.y, ev.z), ambientAudio);
+        multiplayer.pushSystemFeed(`🎇 ${peerName} 开启了盛大烟花连发秀！`);
+      } else if (ev.kind === 'feed') {
+        longhuScene.feeding.throwFood(new THREE.Vector3(ev.x, ev.y, ev.z), ev.yaw, ambientAudio);
+        multiplayer.pushSystemFeed(`🍞 ${peerName} 在湖边撒了鱼食`);
+      } else if (ev.kind === 'lantern') {
+        longhuScene.lanterns.releaseLantern({
+          kind: ev.lKind,
+          style: ev.lStyle,
+          message: ev.msg,
+          author: ev.author,
+          originPos: new THREE.Vector3(ev.x, 1.3, ev.z),
+          yaw: Math.PI,
+          hours: ev.hours,
+          isShared: true,
+          exactPos: { x: ev.x, z: ev.z },
+        });
+        multiplayer.pushSystemFeed(`🏮 ${peerName} 放飞了一盏祈愿灯`);
+      } else if (ev.kind === 'lightshow') {
+        longhuScene.adminLightShow.setProgramIndex(ev.index);
+        multiplayer.pushSystemFeed(`✨ ${peerName} 切换了市政灯光秀第 ${ev.index + 1} 幕`);
+      } else if (ev.kind === 'bike_bell') {
+        if (Math.hypot(ev.x - longhuScene.player.position.x, ev.z - longhuScene.player.position.z) < 65) {
+          ambientAudio.playBikeBell();
+        }
+      }
+    },
+    onChatFeedUpdated(items) {
+      const latest = items[items.length - 1];
+      const bump = Boolean(latest && !latest.isSelf && !latest.isSystem);
+      multiplayerPanel?.syncChatFeed(items, bump);
+    },
+    onSnapshotChange(snap) {
+      multiplayerPanel?.syncSnapshot(snap);
+      rightDock?.sync({ onlineCount: snap.onlineCount });
+    },
+  });
+
+  multiplayerPanel = new MultiplayerPanel(appEl, {
+    onToggleEnabled(enabled) {
+      multiplayer.setEnabled(enabled);
+      if (!enabled) {
+        longhuScene.remotePlayers.clearAll();
+        refreshAoSkipObjects();
+      }
+    },
+    onUpdateProfile(name, colorIdx) {
+      multiplayer.setProfile(name, colorIdx);
+      const pal = HERO_PALETTES[colorIdx] ?? HERO_PALETTES[0];
+      longhuScene.player.hero.setPalette(pal);
+    },
+    onSwitchRoom(roomId) {
+      longhuScene.remotePlayers.clearAll();
+      refreshAoSkipObjects();
+      multiplayer.switchRoom(roomId);
+      playHud.showNotice(`🌐 已进入房间：${multiplayer.getSnapshot().roomLabel}`);
+    },
+    onCopyInviteUrl: () => multiplayer.getInviteUrl(),
+    onSendChat(message) {
+      if (multiplayer.sendChat(message)) {
+        multiplayerPanel.showSelfBubble(message, 4800);
+      }
+    },
+    onSendEmote(emote) {
+      multiplayer.sendEmote(emote);
+      const spec = MP_EMOTES.find((e) => e.id === emote);
+      if (spec) multiplayerPanel.showSelfBubble(`${spec.icon} ${spec.label}`, 3400);
+      if (emote === 'wave' || emote === 'cheer') {
+        longhuScene.player.triggerSocialEmote(emote);
+      }
+    },
+    onWarpToPeer(peerId) {
+      const snap = multiplayer.getSnapshot();
+      const targetPos = longhuScene.remotePlayers.getPeerPosition(peerId);
+      const peer = snap.peers.find((p) => p.id === peerId);
+      const tx = targetPos?.x ?? peer?.x;
+      const tz = targetPos?.z ?? peer?.z;
+      if (typeof tx !== 'number' || typeof tz !== 'number') return;
+      if (!playMode) setPlayMode(true);
+      if (droneMode) setDroneMode(false);
+      longhuScene.player.teleportNear(tx, tz);
+      snapThirdPersonCamera(14, 5.8);
+      syncAllDockModes();
+      playHud.sync(longhuScene.player.getSnapshot());
+      if (peer) playHud.showNotice(`🎯 已来到「${peer.name}」身旁！`);
+    },
+    getSelfWorldPos: () => longhuScene.player.position,
+  });
+
+  {
+    const initMp = multiplayer.getSnapshot();
+    longhuScene.player.hero.setPalette(HERO_PALETTES[initMp.selfColorIdx] ?? HERO_PALETTES[0]);
+    multiplayerPanel.syncSnapshot(initMp);
+    multiplayerPanel.syncChatFeed(multiplayer.getChatFeed(), false);
+  }
+
   const lanternModal = new LanternModal(appEl, {
     getCurrentHours: () => currentHours,
     onSubmit(data) {
@@ -491,6 +633,16 @@ function bootstrap(): void {
         hours: currentHours,
       });
       ambientAudio.playLanternChime();
+      multiplayer.sendEvent({
+        kind: 'lantern',
+        lKind: data.kind,
+        lStyle: data.style,
+        msg: res.payload.m,
+        author: res.payload.a,
+        x: res.payload.x,
+        z: res.payload.z,
+        hours: currentHours,
+      });
       frameLanternById(res.lanternId, false);
       lanternModal.showShareCard({
         lanternId: res.lanternId,
@@ -525,6 +677,7 @@ function bootstrap(): void {
     },
     onCycleLightShow() {
       const idx = longhuScene.adminLightShow.cycleProgram();
+      multiplayer.sendEvent({ kind: 'lightshow', index: idx });
       playHud.showNotice(`✨ 已切换市政服务中心灯光秀（第 ${idx + 1} 幕）`);
     },
     onFireworkSingle() {
@@ -605,7 +758,7 @@ function bootstrap(): void {
     },
   });
 
-  const rightDock = new RightControlDock(
+  rightDock = new RightControlDock(
     rightDockEl,
     longhuScene.presets.map((p) => ({ key: p.key, label: p.label, mobileLabel: p.mobileLabel })),
     {
@@ -618,6 +771,7 @@ function bootstrap(): void {
       flashlightOn: false,
       activeBoatKind: longhuScene.player.getBoatKind(),
       playMode,
+      onlineCount: multiplayer.getSnapshot().onlineCount,
       hours: currentHours,
       timePlaying,
       seasonValue: seasonSystem.getTargetValue(),
@@ -679,6 +833,9 @@ function bootstrap(): void {
       },
       onToggleFlashlight() {
         toggleFlashlightHunt();
+      },
+      onOpenMultiplayer() {
+        multiplayerPanel.openDialog();
       },
       onTimeChange(hours) {
         currentHours = hours;
@@ -836,6 +993,9 @@ function bootstrap(): void {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     if (e.key === 'h' || e.key === 'H') {
       document.body.classList.toggle('ui-hidden');
+    } else if (e.key === 'y' || e.key === 'Y') {
+      e.preventDefault();
+      multiplayerPanel.focusChatInput();
     } else if (!droneMode && e.key >= '1' && e.key <= '5') {
       const idx = parseInt(e.key, 10) - 1;
       const preset = longhuScene.presets[idx];
@@ -964,6 +1124,26 @@ function bootstrap(): void {
     }),
     getPlayState: () => longhuScene.player.getSnapshot(),
     getDroneState: () => drone.getSnapshot(),
+    getMultiplayerState: () => multiplayer.getSnapshot(),
+    sendChat: (msg: string) => {
+      const ok = multiplayer.sendChat(msg);
+      if (ok) multiplayerPanel.showSelfBubble(msg, 4800);
+      return ok;
+    },
+    sendEmote: (emote: MpEmoteId) => {
+      multiplayer.sendEmote(emote);
+      const spec = MP_EMOTES.find((e) => e.id === emote);
+      if (spec) multiplayerPanel.showSelfBubble(`${spec.icon} ${spec.label}`, 3400);
+      if (emote === 'wave' || emote === 'cheer') {
+        longhuScene.player.triggerSocialEmote(emote);
+      }
+    },
+    openMultiplayerDialog: () => multiplayerPanel.openDialog(),
+    switchRoom: (roomId: string) => {
+      longhuScene.remotePlayers.clearAll();
+      refreshAoSkipObjects();
+      return multiplayer.switchRoom(roomId);
+    },
     getState: () => ({
       activePreset,
       playMode,
@@ -1025,8 +1205,28 @@ function bootstrap(): void {
     }
 
     longhuScene.update(elapsed, dt, todState, rainFactor, seasonState);
+    multiplayer.tickLocalState({
+      x: longhuScene.player.position.x,
+      y: longhuScene.player.position.y,
+      z: longhuScene.player.position.z,
+      yaw: longhuScene.player.getYaw(),
+      act: longhuScene.player.getHeroAnimState(),
+      bk: longhuScene.player.getBoatKind(),
+      fl: longhuScene.player.isFlashlightOn(),
+    });
     ambientAudio.updateSpatial(camera.position, todState.nightFactor, rainFactor, elapsed);
     lanternModal.updateProjectedLabels(camera, longhuScene.lanterns.getFeaturedLanterns());
+    {
+      const mpSnap = multiplayer.getSnapshot();
+      multiplayerPanel.updateProjectedLabels(
+        camera,
+        longhuScene.remotePlayers.getProjectedPeers(),
+        longhuScene.player.position,
+        mpSnap.selfName,
+        mpSnap.selfColorIdx,
+        playMode && mpSnap.peers.length > 0
+      );
+    }
     if (playMode) {
       playHud.sync(longhuScene.player.getSnapshot());
       syncAllDockModes();

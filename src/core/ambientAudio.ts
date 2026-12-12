@@ -501,6 +501,25 @@ export class AmbientAudioController {
     });
   }
 
+  /** 多人联机表情/聊天/好友加入轻脆双音提示（仅在开启音乐后播放） */
+  public playSocialPing(): void {
+    if (!this.enabled || !this.ctx) return;
+    const ctx = this.ctx;
+    if (ctx.state === 'suspended') return;
+    const now = ctx.currentTime;
+    [587.33, 880.0].forEach((hz, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(hz, now + i * 0.075);
+      g.gain.setValueAtTime(0.032, now + i * 0.075);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.075 + 0.22);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(now + i * 0.075);
+      osc.stop(now + i * 0.075 + 0.24);
+    });
+  }
+
   public dispose(): void {
     this.stop();
     if (this.ctx) {

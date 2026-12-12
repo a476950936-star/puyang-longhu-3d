@@ -28,6 +28,7 @@ import { createLakesideNpcs } from './npcs';
 import { createCicadaHuntSystem, type CicadaHuntHandle } from './cicadaHunt';
 import { FireworkSystem } from './fireworks';
 import { PlayerController } from './player';
+import { RemotePlayersManager } from './remotePlayers';
 
 export interface LonghuWorldModule {
   readonly id: number;
@@ -48,6 +49,7 @@ export interface LonghuWorldModule {
   readonly feeding: FeedingSystemHandle;
   readonly lanterns: LanternSystemHandle;
   readonly cicadaHunt: CicadaHuntHandle;
+  readonly remotePlayers: RemotePlayersManager;
   readonly cinemaArc: {
     startPos: THREE.Vector3;
     endPos: THREE.Vector3;
@@ -133,6 +135,9 @@ export function createLonghuWorld(): LonghuWorldModule {
   const player = new PlayerController(fireworks, boatsAndDragon, cicadaHunt);
   root.add(player.group);
 
+  const remotePlayers = new RemotePlayersManager();
+  root.add(remotePlayers.group);
+
   const lastCamPos = CAMERA_PRESETS[0].pos.clone();
   const southResCount = getAllUrbanBuildingSpecs().filter((b) => b.z > 132).length;
 
@@ -153,6 +158,7 @@ export function createLonghuWorld(): LonghuWorldModule {
       ...lanterns.aoSkipObjects,
       ...seasonalEffects.aoSkipObjects,
       ...cicadaHunt.aoSkipObjects,
+      ...remotePlayers.aoSkipObjects,
     ],
     presets: CAMERA_PRESETS,
     defaultCameraPos: CAMERA_PRESETS[0].pos.clone(),
@@ -164,6 +170,7 @@ export function createLonghuWorld(): LonghuWorldModule {
     feeding,
     lanterns,
     cicadaHunt,
+    remotePlayers,
     cinemaArc: {
       startPos: new THREE.Vector3(-290, 80, 22),
       endPos: new THREE.Vector3(340, 82, 24),
@@ -220,6 +227,7 @@ export function createLonghuWorld(): LonghuWorldModule {
       lanterns.update(elapsed, dt, tod.nightFactor);
       seasonalEffects.update(elapsed, dt, tod, season);
       npcs.update(elapsed, dt, tod.nightFactor, rainFactor);
+      remotePlayers.update(dt, elapsed, tod.nightFactor);
     },
     preRender(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
       lastCamPos.copy(camera.position);

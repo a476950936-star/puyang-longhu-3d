@@ -20,11 +20,19 @@ export type HeroAnimState =
   | 'ride_dragon'
   | 'fish';
 
+export interface HeroPalette {
+  yoke: string;
+  cap: string;
+  accent: string;
+  shoeTrim: string;
+}
+
 export interface HeroPoseParams {
   elapsed: number;
   walkPhase: number;
   sprinting: boolean;
   celebrating: boolean;
+  waving?: boolean;
   oarPhase: number;
   fishBite: boolean;
   pedalAngle: number;
@@ -52,18 +60,26 @@ export class HeroCharacter {
   public readonly rodGroup = new THREE.Group();
   public readonly controllerGroup = new THREE.Group();
   private readonly controllerChestGroup = new THREE.Group();
+  private readonly yokeBlueMat: THREE.MeshStandardMaterial;
+  private readonly capNavyMat: THREE.MeshStandardMaterial;
+  private readonly accentCoralMat: THREE.MeshStandardMaterial;
+  private readonly shoeTrimMat: THREE.MeshStandardMaterial;
 
-  constructor() {
+  constructor(palette?: HeroPalette) {
     const skinMat = toonMat({ color: '#ffdfc4', rim: 0.48, roofMask: false, snow: false });
     const hairMat = toonMat({ color: '#262a34', rim: 0.45, roofMask: false, snow: false });
     const capCreamMat = toonMat({ color: '#f4f1e8', rim: 0.65, roofMask: false, snow: false });
-    const capNavyMat = toonMat({ color: '#26436e', rim: 0.72, roofMask: false, snow: false });
+    const capNavyMat = toonMat({ color: palette?.cap ?? '#26436e', rim: 0.72, roofMask: false, snow: false });
     const jacketMat = toonMat({ color: '#f4f3ef', rim: 0.72, roofMask: false, snow: false });
-    const yokeBlueMat = toonMat({ color: '#457db8', rim: 0.78, roofMask: false, snow: false });
-    const accentCoralMat = toonMat({ color: '#eb6e4b', rim: 0.75, roofMask: false, snow: false });
+    const yokeBlueMat = toonMat({ color: palette?.yoke ?? '#457db8', rim: 0.78, roofMask: false, snow: false });
+    const accentCoralMat = toonMat({ color: palette?.accent ?? '#eb6e4b', rim: 0.75, roofMask: false, snow: false });
     const pantsMat = toonMat({ color: '#37475e', rim: 0.55, roofMask: false, snow: false });
     const shoeMat = toonMat({ color: '#f7f8fa', rim: 0.60, roofMask: false, snow: false });
-    const shoeTrimMat = toonMat({ color: '#3b6cb5', rim: 0.55, roofMask: false, snow: false });
+    const shoeTrimMat = toonMat({ color: palette?.shoeTrim ?? '#3b6cb5', rim: 0.55, roofMask: false, snow: false });
+    this.capNavyMat = capNavyMat;
+    this.yokeBlueMat = yokeBlueMat;
+    this.accentCoralMat = accentCoralMat;
+    this.shoeTrimMat = shoeTrimMat;
     const packMat = toonMat({ color: '#2b3648', rim: 0.65, roofMask: false, snow: false });
     const packTanMat = toonMat({ color: '#c48954', rim: 0.60, roofMask: false, snow: false });
     const eyeMat = toonMat({ color: '#1a202c', rim: 0.0, roofMask: false, snow: false });
@@ -336,8 +352,15 @@ export class HeroCharacter {
     });
   }
 
+  public setPalette(palette: HeroPalette): void {
+    this.yokeBlueMat.color.set(palette.yoke);
+    this.capNavyMat.color.set(palette.cap);
+    this.accentCoralMat.color.set(palette.accent);
+    this.shoeTrimMat.color.set(palette.shoeTrim);
+  }
+
   public updatePose(state: HeroAnimState, dt: number, params: HeroPoseParams): void {
-    const { elapsed, walkPhase, sprinting, celebrating, oarPhase, fishBite, pedalAngle, steerAngle, bikeSpeedRatio, droneLookPitch } = params;
+    const { elapsed, walkPhase, sprinting, celebrating, waving, oarPhase, fishBite, pedalAngle, steerAngle, bikeSpeedRatio, droneLookPitch } = params;
     const lerpK = Math.min(1, dt * 14);
 
     // 重置基础朝向与遥控器显示
@@ -519,6 +542,11 @@ export class HeroCharacter {
       this.armR.rotation.set(-2.35 - Math.sin(elapsed * 10) * 0.25, 0, -0.2);
       this.forearmL.rotation.set(-0.2, 0, 0);
       this.forearmR.rotation.set(-0.2, 0, 0);
+    } else if (waving) {
+      this.armL.rotation.set(-swing * 0.78, 0, 0.06);
+      this.forearmL.rotation.set(isMoving ? -0.32 : -0.18, 0, 0);
+      this.armR.rotation.set(-2.25, 0, -0.32 + Math.sin(elapsed * 12) * 0.24);
+      this.forearmR.rotation.set(-0.35 + Math.sin(elapsed * 12) * 0.18, 0, 0);
     } else {
       this.armL.rotation.set(-swing * 0.78, 0, 0.06);
       this.armR.rotation.set(isMoving ? swing * 0.78 : -0.12, 0, -0.06);

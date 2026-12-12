@@ -6,6 +6,7 @@ export interface AdminLightShowHandle {
   readonly aoSkipObjects: THREE.Object3D[];
   update: (elapsed: number, nightFactor: number) => void;
   cycleProgram: () => number;
+  setProgramIndex: (index: number) => void;
   getProgramIndex: () => number;
 }
 
@@ -352,6 +353,13 @@ export function createAdminLightShow(): AdminLightShowHandle {
       lastDrawTime = -1;
       lastProgramIdx = (lastProgramIdx + 1) % PROGRAM_COUNT;
       return lastProgramIdx;
+    },
+    setProgramIndex(index: number) {
+      const target = ((Math.floor(index) % PROGRAM_COUNT) + PROGRAM_COUNT) % PROGRAM_COUNT;
+      const delta = (target - lastProgramIdx + PROGRAM_COUNT) % PROGRAM_COUNT;
+      manualOffset = (manualOffset + delta) % PROGRAM_COUNT;
+      lastProgramIdx = target;
+      lastDrawTime = -1;
     },
     getProgramIndex() {
       return lastProgramIdx;

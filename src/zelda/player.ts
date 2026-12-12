@@ -150,6 +150,8 @@ export class PlayerController {
   private yaw = Math.PI; // 默认面朝北(-Z)湖面
   private walkPhase = 0;
   private celebrateTimer = 0;
+  private waveTimer = 0;
+  private lastMoving = false;
 
   // 共享单车骑行状态
   private bikeSpeed = 0;
@@ -209,6 +211,11 @@ export class PlayerController {
   private audioRef: AmbientAudioController | null = null;
   private cicadaCatchHandler: ((res: CicadaCatchResult) => void) | null = null;
   private flashlightToggleHandler: (() => void) | null = null;
+  private mpEventHandlers: {
+    onFirework?: (pos: THREE.Vector3, style: FireworkStyle) => void;
+    onFireworkShow?: (pos: THREE.Vector3) => void;
+    onBikeBell?: (pos: THREE.Vector3) => void;
+  } | null = null;
 
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
   private readonly onKeyUpBound: (e: KeyboardEvent) => void;
@@ -352,6 +359,72 @@ export class PlayerController {
 
   public setFlashlightToggleHandler(handler: () => void): void {
     this.flashlightToggleHandler = handler;
+  }
+
+  public setMultiplayerEventHandlers(handlers: {
+    onFirework?: (pos: THREE.Vector3, style: FireworkStyle) => void;
+    onFireworkShow?: (pos: THREE.Vector3) => void;
+    onBikeBell?: (pos: THREE.Vector3) => void;
+  }): void {
+    this.mpEventHandlers = handlers;
+  }
+
+  public getYaw(): number {
+    return this.yaw;
+  }
+
+  public getHeroAnimState(): HeroAnimState {
+    if (!this.playMode) return 'idle';
+    if (this.dronePiloting) return 'drone';
+    if (this.activity === 'run') return this.lastMoving ? 'run' : 'idle';
+    return this.activity;
+  }
+
+  public triggerSocialEmote(emote: 'wave' | 'cheer'): void {
+    if (emote === 'wave') this.waveTimer = 2.2;
+    else this.celebrateTimer = Math.max(this.celebrateTimer, 2.0);
+  }
+
+  public teleportNear(tx: number, tz: number): void {
+    if (this.activity === 'bike') this.dismountBike();
+    if (this.activity === 'row' || this.activity === 'ferry' || this.activity === 'ride_dragon') {
+      this.disembarkBoat();
+    }
+    this.stopFishing();
+    this.moveTarget = null;
+    this.velocityY = 0;
+    this.onBridge = false;
+
+    let bestX = tx;
+    let bestZ = tz + 2.8;
+    let bestScore = -999;
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2;
+      const cx = tx + Math.cos(ang) * 2.8;
+      const cz = tz + Math.sin(ang) * 2.8;
+      const cleared = this.resolveBuildingCollision(cx, cz);
+      const sd = getShoreSignedDistance(cleared.x, cleared.z);
+      const score = sd >= -0.4 ? 10 + sd : sd;
+      if (score > bestScore) {
+        bestScore = score;
+        bestX = cleared.x;
+        bestZ = cleared.z;
+      }
+    }
+
+    const sd = getShoreSignedDistance(bestX, bestZ);
+    if (sd < -0.5 && getDockHeight(bestX, bestZ) === null) {
+      this.activity = 'swim';
+      this.grounded = false;
+      this.position.set(bestX, WATER_LEVEL - 0.58, bestZ);
+    } else {
+      this.activity = 'run';
+      this.grounded = true;
+      this.position.set(bestX, getWalkableHeight(bestX, bestZ, { allowBridge: false }), bestZ);
+    }
+    this.yaw = Math.atan2(tx - bestX, tz - bestZ);
+    this.heroGroup.position.copy(this.position);
+    this.heroGroup.rotation.set(0, this.yaw, 0);
   }
 
   public isFlashlightOn(): boolean {
@@ -638,6 +711,7 @@ export class PlayerController {
   public ringBikeBell(): void {
     if (this.activity === 'bike') {
       this.audioRef?.playBikeBell();
+      this.mpEventHandlers?.onBikeBell?.(this.position);
     }
   }
 
@@ -772,6 +846,7 @@ export class PlayerController {
         );
     this.fireworks.launch(launchPos, s, this.audioRef ?? undefined);
     this.celebrateTimer = 1.1;
+    this.mpEventHandlers?.onFirework?.(launchPos, s);
   }
 
   public triggerFireworkShow(): void {
@@ -785,6 +860,7 @@ export class PlayerController {
         );
     this.fireworks.startShow(launchPos, this.audioRef ?? undefined);
     this.celebrateTimer = 1.6;
+    this.mpEventHandlers?.onFireworkShow?.(launchPos);
   }
 
   private disembarkBoat(): void {
@@ -1346,6 +1422,8 @@ export class PlayerController {
       if (this.fishTimer <= 0) this.fishPhase = 'idle';
     }
     if (this.celebrateTimer > 0) this.celebrateTimer = Math.max(0, this.celebrateTimer - dt);
+    if (this.waveTimer > 0) this.waveTimer = Math.max(0, this.waveTimer - dt);
+    this.lastMoving = isMovingNow;
 
     // --- 同步现代航拍旅人位置与骨骼姿态（骑车时严格共用单车 tiltGroup 坐标系）---
     if (this.activity === 'bike') {
@@ -1370,6 +1448,7 @@ export class PlayerController {
       walkPhase: this.walkPhase,
       sprinting,
       celebrating: this.celebrateTimer > 0,
+      waving: this.waveTimer > 0,
       oarPhase: this.oarPhase,
       fishBite: this.fishPhase === 'bite',
       pedalAngle: this.pedalAngle,

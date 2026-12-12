@@ -28,6 +28,7 @@ export interface RightDockCallbacks {
   onOpenLanternModal: () => void;
   onFeedFishBirds: () => void;
   onToggleFlashlight: () => void;
+  onOpenMultiplayer: () => void;
   onTimeChange: (hours: number) => void;
   onToggleTimePlay: () => void;
   onSeasonChange: (seasonValue: number) => void;
@@ -52,6 +53,7 @@ export interface RightDockState {
   flashlightOn: boolean;
   activeBoatKind: DrivableBoatKind;
   playMode: boolean;
+  onlineCount: number;
   hours: number;
   timePlaying: boolean;
   seasonValue: number;
@@ -97,6 +99,7 @@ export class RightControlDock {
   private readonly bikeBtn: HTMLButtonElement;
   private readonly dragonRideBtn: HTMLButtonElement;
   private readonly flashlightBtn: HTMLButtonElement;
+  private readonly multiplayerBtn: HTMLButtonElement;
   private readonly boatKindButtons = new Map<DrivableBoatKind, HTMLButtonElement>();
 
   private readonly mobileRailOverviewBtn: HTMLButtonElement;
@@ -310,7 +313,14 @@ export class RightControlDock {
     this.flashlightBtn.title = '打开手电筒照向湖边树干寻找金蝉（知了猴），按 F 捉住 (快捷键 L)';
     this.flashlightBtn.addEventListener('click', () => callbacks.onToggleFlashlight());
 
-    this.playBody.append(modeSection, boatTitle, boatList, lakeRow, this.flashlightBtn);
+    this.multiplayerBtn = document.createElement('button');
+    this.multiplayerBtn.type = 'button';
+    this.multiplayerBtn.className = 'pill-btn dock-sub-btn';
+    this.multiplayerBtn.textContent = `🌐 多人联机 · ${initialState.onlineCount}人`;
+    this.multiplayerBtn.title = '打开多人联机大厅、换装、房间频道与邀请好友同游';
+    this.multiplayerBtn.addEventListener('click', () => callbacks.onOpenMultiplayer());
+
+    this.playBody.append(modeSection, boatTitle, boatList, lakeRow, this.flashlightBtn, this.multiplayerBtn);
     panel.appendChild(this.playBody);
 
     const div2 = document.createElement('div');
@@ -513,6 +523,8 @@ export class RightControlDock {
 
     this.flashlightBtn.classList.toggle('active', s.flashlightOn);
     this.flashlightBtn.textContent = s.flashlightOn ? '🔦 收起手电筒' : '🔦 夏夜照金蝉';
+    this.multiplayerBtn.classList.toggle('active', s.onlineCount > 1);
+    this.multiplayerBtn.textContent = `🌐 多人联机 · ${s.onlineCount}人`;
 
     if (typeof state.hours === 'number') {
       const formatted = formatHours(state.hours);

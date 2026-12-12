@@ -1334,3 +1334,580 @@ body.drone-mode-active #play-hud {
     width: min(310px, calc(100vw - 74px));
   }
 }
+
+
+/* ============================================================================
+ * 多人在线联机状态胶囊、可折叠聊天浮窗、原生 <dialog> 与 3D 头顶气泡
+ * ============================================================================ */
+body.ui-hidden .mp-status-pill,
+body.ui-hidden .mp-chat-drawer {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mp-label-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 25;
+  overflow: hidden;
+}
+
+.mp-world-anchor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  will-change: transform;
+}
+
+.mp-world-bubble {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(16, 22, 34, 0.84);
+  border: 1px solid rgba(255, 224, 152, 0.72);
+  backdrop-filter: blur(10px);
+  color: #fff9ec;
+  font-size: 11.5px;
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
+}
+
+.mp-world-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(14, 20, 32, 0.66);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: rgba(255, 255, 255, 0.94);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+
+.mp-world-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.mp-status-pill {
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top));
+  left: 256px;
+  z-index: 32;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  transition: opacity 0.28s ease;
+}
+
+.mp-status-main-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.mp-status-main-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.mp-conn-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #94a3b8;
+}
+
+.mp-conn-dot.connected {
+  background: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.85);
+}
+
+.mp-conn-dot.connecting,
+.mp-conn-dot.local {
+  background: #fbbf24;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.75);
+}
+
+.mp-conn-dot.offline {
+  background: #94a3b8;
+}
+
+.mp-room-chip {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(244, 184, 106, 0.22);
+  border: 1px solid rgba(244, 184, 106, 0.45);
+  color: #ffe8bd;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.mp-chat-toggle-btn {
+  position: relative;
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mp-chat-toggle-btn.active {
+  background: rgba(244, 184, 106, 0.28);
+  border-color: rgba(244, 184, 106, 0.75);
+}
+
+.mp-unread-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+}
+
+.mp-chat-drawer {
+  position: fixed;
+  left: max(18px, env(safe-area-inset-left));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  z-index: 31;
+  width: 258px;
+  padding: 9px 10px;
+  border-radius: 15px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  transition: opacity 0.25s ease, transform 0.25s ease, bottom 0.2s ease;
+}
+
+body.play-mode-active .mp-chat-drawer {
+  bottom: max(124px, calc(env(safe-area-inset-bottom) + 124px));
+}
+
+.mp-chat-drawer.collapsed {
+  display: none;
+}
+
+.mp-chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff4d8;
+}
+
+.mp-chat-head-btns {
+  display: flex;
+  gap: 4px;
+}
+
+.mp-mini-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.mp-mini-btn:hover {
+  background: rgba(244, 184, 106, 0.24);
+  border-color: rgba(244, 184, 106, 0.72);
+}
+
+.mp-chat-list {
+  max-height: 126px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 3px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.mp-chat-list::-webkit-scrollbar {
+  width: 4px;
+}
+
+.mp-chat-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 99px;
+}
+
+.mp-chat-item {
+  color: rgba(255, 255, 255, 0.92);
+  word-break: break-word;
+}
+
+.mp-chat-item.system {
+  color: rgba(255, 232, 184, 0.78);
+  font-size: 11px;
+}
+
+.mp-chat-sender {
+  font-weight: 600;
+}
+
+.mp-emote-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.mp-emote-btn {
+  appearance: none;
+  flex: 1;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 8px;
+  padding: 4px 0;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform 0.1s ease, background 0.15s ease;
+}
+
+.mp-emote-btn:hover {
+  transform: translateY(-1px);
+  background: rgba(244, 184, 106, 0.26);
+  border-color: rgba(244, 184, 106, 0.75);
+}
+
+.mp-chat-form {
+  display: flex;
+  gap: 5px;
+}
+
+.mp-chat-input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(10, 14, 22, 0.56);
+  color: #fff;
+  font-size: 12px;
+  outline: none;
+}
+
+.mp-chat-input:focus {
+  border-color: rgba(255, 212, 128, 0.85);
+}
+
+.mp-send-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 212, 128, 0.65);
+  background: rgba(244, 184, 106, 0.28);
+  color: #fff6e0;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* 原生 <dialog> 多人联机大厅弹窗（不无条件设定 display） */
+dialog.mp-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(430px, calc(100vw - 24px));
+  max-height: min(86vh, 660px);
+  padding: 16px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 218, 148, 0.36);
+  background: rgba(16, 22, 34, 0.92);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.54);
+  color: #fff;
+  overflow-y: auto;
+}
+
+dialog.mp-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+dialog.mp-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.mp-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(8, 12, 20, 0.56);
+  backdrop-filter: blur(6px);
+}
+
+.mp-dlg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.mp-dlg-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #fff4d8;
+  margin: 0;
+}
+
+.mp-close-btn {
+  appearance: none;
+  border: none;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.88);
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.mp-conn-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.mp-conn-label {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.mp-dlg-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mp-sec-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 224, 162, 0.92);
+}
+
+.mp-profile-row,
+.mp-room-preset-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mp-text-input {
+  flex: 1;
+  min-width: 140px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(10, 14, 22, 0.55);
+  color: #fff;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.mp-text-input:focus {
+  border-color: rgba(255, 212, 128, 0.85);
+}
+
+.mp-chip-btn {
+  appearance: none;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mp-chip-btn.active,
+.mp-chip-btn.primary {
+  background: rgba(244, 184, 106, 0.3);
+  border-color: rgba(255, 212, 128, 0.88);
+  color: #fff9ec;
+  font-weight: 600;
+}
+
+.mp-palette-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mp-swatch-btn {
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.32);
+  background: var(--swatch);
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease;
+}
+
+.mp-swatch-btn.active {
+  transform: scale(1.16);
+  border-color: #fff;
+  box-shadow: 0 0 0 3px rgba(244, 184, 106, 0.55);
+}
+
+.mp-invite-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 214, 130, 0.85);
+  background: linear-gradient(135deg, rgba(246, 168, 78, 0.78), rgba(232, 98, 128, 0.75));
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 8px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.mp-peer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 170px;
+  overflow-y: auto;
+}
+
+.mp-peer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.mp-peer-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.mp-peer-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.mp-peer-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.mp-peer-name em {
+  font-style: normal;
+  color: rgba(255, 224, 162, 0.85);
+  font-weight: 500;
+}
+
+.mp-peer-meta {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.mp-warp-btn {
+  appearance: none;
+  border: 1px solid rgba(114, 218, 178, 0.65);
+  background: rgba(56, 189, 148, 0.24);
+  color: #dcfff2;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mp-peer-empty {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.68);
+  padding: 6px 2px;
+}
+
+@media (max-width: 900px) {
+  .mp-status-pill {
+    top: max(10px, env(safe-area-inset-top));
+    right: 64px;
+    left: auto;
+    padding: 3px 5px;
+  }
+  .mp-room-chip {
+    display: none;
+  }
+  .mp-chat-drawer,
+  body.play-mode-active .mp-chat-drawer {
+    left: 12px;
+    bottom: 78px;
+    width: min(260px, calc(100vw - 82px));
+  }
+}
