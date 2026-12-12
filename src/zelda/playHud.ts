@@ -1,20 +1,36 @@
 import { FIREWORK_STYLE_LABELS, type FireworkStyle } from './fireworks';
-import type { PlayerActivity, PlayerContextAction, PlayerSnapshot } from './player';
+import type { DrivableBoatKind, PlayerActivity, PlayerContextAction, PlayerSnapshot } from './player';
 
 const ACTIVITY_LABELS: Record<PlayerActivity, string> = {
   run: '步行探索',
   swim: '湖中游泳',
   bike: '骑行兜风',
-  row: '划船中',
+  row: '开船游湖',
   ferry: '摆渡游湖',
   ride_dragon: '乘游龙竹筏',
   fish: '湖边垂钓',
 };
 
+const BOAT_LABELS: Record<DrivableBoatKind, string> = {
+  duck: '驾驶小黄鸭船',
+  swan: '驾驶白天鹅船',
+  dragon_raft: '驾驶游龙竹筏',
+};
+
+const BOAT_KINDS: Array<{ kind: DrivableBoatKind; label: string }> = [
+  { kind: 'duck', label: '🦆 小黄鸭' },
+  { kind: 'swan', label: '🦢 白天鹅' },
+  { kind: 'dragon_raft', label: '🐉 游龙竹筏' },
+];
+
 const FIREWORK_STYLES: FireworkStyle[] = ['willow', 'heart', 'peony', 'dragon'];
 
 export interface PlayHudCallbacks {
   onExecuteAction: (id: PlayerContextAction['id']) => void;
+  onSelectBoatKind: (kind: DrivableBoatKind) => void;
+  onFeedFishBirds: () => void;
+  onCycleLightShow: () => void;
+  onOpenLanternModal: () => void;
   onFireworkSingle: () => void;
   onFireworkShow: () => void;
   onSelectFireworkStyle: (style: FireworkStyle) => void;
@@ -39,6 +55,7 @@ export class PlayHud {
   private readonly fishCountText: HTMLSpanElement;
   private readonly contextRow: HTMLDivElement;
   private readonly styleButtons = new Map<FireworkStyle, HTMLButtonElement>();
+  private readonly boatButtons = new Map<DrivableBoatKind, HTMLButtonElement>();
   private readonly showBtn: HTMLButtonElement;
   private readonly fishToast: HTMLDivElement;
   private lastActionSig = '';
@@ -77,11 +94,20 @@ export class PlayHud {
     quickRow.append(
       mkQuick('南岸码头', '传送至南岸游船码头', () => callbacks.onTeleport('dock')),
       mkQuick('湖心岛', '传送至生态湖心岛烟花台', () => callbacks.onTeleport('island')),
-      mkQuick('召小船', '将自由划船召回岸边水域', () => callbacks.onRecallBoat()),
-      mkQuick('蓝调夜景', '切换至 21:00 蓝调夜景赏烟花', () => callbacks.onSetNightTime()),
-      mkQuick('赏景机位', '切到对岸全景看湖心岛烟花', () => callbacks.onNightFireworkView())
+      mkQuick('召小船', '将可驾驶游船召回岸边水域', () => callbacks.onRecallBoat()),
+      mkQuick('蓝调夜景', '切换至 21:00 蓝调夜景赏灯看秀', () => callbacks.onSetNightTime()),
+      mkQuick('赏景机位', '切到对岸全景看市政中心灯光秀与烟花', () => callbacks.onNightFireworkView()),
+      mkQuick('切灯光秀', '切换市政服务中心夜景幕墙节目', () => callbacks.onCycleLightShow()),
+      mkQuick('🏮 放灯', '放河灯/孔明灯并分享祝福', () => callbacks.onOpenLanternModal())
     );
-    topRight.append(statusLine, quickRow);
+    const boatRow = document.createElement('div');
+    boatRow.className = 'play-quick-row';
+    for (const bk of BOAT_KINDS) {
+      const bb = mkQuick(bk.label, `切换并驾驶${bk.label}`, () => callbacks.onSelectBoatKind(bk.kind));
+      this.boatButtons.set(bk.kind, bb);
+      boatRow.appendChild(bb);
+    }
+    topRight.append(statusLine, quickRow, boatRow);
     this.root.appendChild(topRight);
 
     // 2. 底部交互提示条（置于底部控制台正上方）
@@ -93,6 +119,13 @@ export class PlayHud {
 
     const fwRow = document.createElement('div');
     fwRow.className = 'play-fw-row';
+
+    const feedBtn = document.createElement('button');
+    feedBtn.type = 'button';
+    feedBtn.className = 'play-action-btn feed-btn';
+    feedBtn.textContent = '🍞 喂鱼喂鸟 [C]';
+    feedBtn.title = '向湖中抛撒鱼食，吸引浅水鱼群与湖心岛白鸟聚拢';
+    feedBtn.addEventListener('click', () => callbacks.onFeedFishBirds());
 
     const launchBtn = document.createElement('button');
     launchBtn.type = 'button';
@@ -106,7 +139,7 @@ export class PlayHud {
     this.showBtn.textContent = '[R] 烟花连发秀';
     this.showBtn.addEventListener('click', () => callbacks.onFireworkShow());
 
-    fwRow.append(launchBtn, this.showBtn);
+    fwRow.append(feedBtn, launchBtn, this.showBtn);
     for (const style of FIREWORK_STYLES) {
       const sb = document.createElement('button');
       sb.type = 'button';
@@ -119,7 +152,7 @@ export class PlayHud {
 
     const hintLine = document.createElement('div');
     hintLine.className = 'play-hint-line';
-    hintLine.textContent = 'WASD 移动 · Shift 加速 · Space 跳 · 走进水里自动游泳 · F 上下车/船/钓鱼 · B 车铃 · E/R 放烟花';
+    hintLine.textContent = 'WASD 移动 · Space 跳 · F 上下车/船/钓鱼 · C 喂鱼喂鸟 · B 车铃 · E/R 放烟花';
 
     actionWrap.append(this.contextRow, fwRow, hintLine);
     this.root.appendChild(actionWrap);
@@ -197,9 +230,13 @@ export class PlayHud {
     document.body.classList.toggle('bike-mode-active', snap.playMode && snap.activity === 'bike');
     if (!snap.playMode) return;
 
-    this.statusText.textContent = `${snap.locationName} · ${ACTIVITY_LABELS[snap.activity]}`;
+    const actText = snap.activity === 'row' ? BOAT_LABELS[snap.boatKind] : ACTIVITY_LABELS[snap.activity];
+    this.statusText.textContent = `${snap.locationName} · ${actText}`;
     this.fishCountText.textContent = `🐟 ${snap.totalFishCaught}`;
 
+    this.boatButtons.forEach((btn, kind) => {
+      btn.classList.toggle('active', kind === snap.boatKind);
+    });
     this.styleButtons.forEach((btn, style) => {
       btn.classList.toggle('active', style === snap.fireworkStyle);
     });

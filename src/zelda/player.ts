@@ -19,11 +19,17 @@ import { toonMat } from './toon';
 import { HeroCharacter, type HeroAnimState } from './heroModel';
 import { SharedBicycleSystem } from './bicycles';
 import type { FireworkStyle, FireworkSystem } from './fireworks';
-import type { BoatsAndDragonHandle } from './boats';
+import {
+  createDrivableDragonRaftMesh,
+  createWhiteSwanBoatMesh,
+  createYellowDuckBoatMesh,
+  type BoatsAndDragonHandle,
+} from './boats';
 import type { AmbientAudioController } from '../core/ambientAudio';
 
 export type PlayerActivity = 'run' | 'swim' | 'bike' | 'row' | 'ferry' | 'ride_dragon' | 'fish';
 export type FishPhase = 'idle' | 'waiting' | 'bite' | 'caught';
+export type DrivableBoatKind = 'duck' | 'swan' | 'dragon_raft';
 
 export interface FishCatchItem {
   name: string;
@@ -50,6 +56,7 @@ export interface PlayerSnapshot {
   lastCatch: FishCatchItem | null;
   totalFishCaught: number;
   fireworkStyle: FireworkStyle;
+  boatKind: DrivableBoatKind;
   showActive: boolean;
   actions: PlayerContextAction[];
   pos: { x: number; y: number; z: number };
@@ -141,12 +148,19 @@ export class PlayerController {
   // 自动点击寻路目标
   private moveTarget: THREE.Vector3 | null = null;
 
-  // 划船状态
-  private readonly rowboatPos = new THREE.Vector3(93, 0.08, 43);
+  // 可驾驶趣味游船状态（小黄鸭 / 白天鹅 / 游龙小竹筏）
+  private boatKind: DrivableBoatKind = 'duck';
+  private readonly rowboatCabinMat: THREE.MeshStandardMaterial;
+  private readonly duckBoatMesh: THREE.Group;
+  private readonly swanBoatMesh: THREE.Group;
+  private readonly dragonRaftMesh: THREE.Group;
+  private readonly rowboatPos = new THREE.Vector3(94, 0.08, 41);
   private rowboatYaw = -0.35;
   private rowboatSpeed = 0;
+  private rowboatTurnLean = 0;
   private oarPhase = 0;
   private rowSfxCooldown = 0;
+  private feedHandler: (() => void) | null = null;
 
   // 渡船状态（0=南岸码头，1=湖心岛码头）
   private readonly ferryCurve = new THREE.CatmullRomCurve3(FERRY_ROUTE_PTS, false, 'catmullrom', 0.4);
@@ -170,9 +184,6 @@ export class PlayerController {
   private readonly bobberMesh: THREE.Group;
   private readonly fishingLine: THREE.Line;
   private readonly linePosArr = new Float32Array(6);
-
-  private readonly oarL: THREE.Group;
-  private readonly oarR: THREE.Group;
 
   // 复用临时向量（零每帧分配）
   private readonly prevTrackPos = new THREE.Vector3();
@@ -222,35 +233,27 @@ export class PlayerController {
     this.fishingLine.visible = false;
     this.group.add(this.fishingLine);
 
-    // --- 2. 玩家自由卡通划船（Rowboat）---
-    const woodMat = toonMat({ color: '#b47844', rim: 0.75, roofMask: false });
-    const trimBlueMat = toonMat({ color: '#3b82b8', rim: 0.85, roofMask: false });
-    const hull = new THREE.Mesh(new RoundedBoxGeometry(2.05, 0.66, 4.6, 2, 0.28), woodMat);
-    hull.position.set(0, 0.32, 0);
-    hull.castShadow = true;
-    const bow = new THREE.Mesh(new THREE.ConeGeometry(1.05, 1.5, 8), woodMat);
-    bow.rotation.x = Math.PI * 0.5;
-    bow.scale.set(1, 1, 0.55);
-    bow.position.set(0, 0.36, 2.8);
-    const rimStrip = new THREE.Mesh(new RoundedBoxGeometry(2.12, 0.14, 4.4, 1, 0.05), trimBlueMat);
-    rimStrip.position.set(0, 0.62, 0);
-    const bench = new THREE.Mesh(new RoundedBoxGeometry(1.72, 0.14, 0.65, 1, 0.05), woodMat);
-    bench.position.set(0, 0.58, -0.2);
-    const bowLamp = new THREE.Mesh(
-      new THREE.SphereGeometry(0.16, 8, 8),
-      toonMat({ color: '#fff3c4', emissive: '#ffbf58', emissiveIntensity: 1.4, snow: false, roofMask: false })
-    );
-    bowLamp.position.set(0, 0.8, 3.25);
-
-    this.oarL = this.createOar(-1, woodMat, trimBlueMat);
-    this.oarR = this.createOar(1, woodMat, trimBlueMat);
-    this.rowboatGroup.add(hull, bow, rimStrip, bench, bowLamp, this.oarL, this.oarR);
+    // --- 2. 玩家可驾驶趣味游船（小黄鸭 / 白天鹅 / 游龙竹筏三款切换）---
+    this.rowboatCabinMat = toonMat({
+      color: '#ffe8b8',
+      emissive: '#ffbf58',
+      emissiveIntensity: 0,
+      rim: 0.4,
+      roofMask: false,
+      snow: false,
+    });
+    this.duckBoatMesh = createYellowDuckBoatMesh(this.rowboatCabinMat);
+    this.swanBoatMesh = createWhiteSwanBoatMesh(this.rowboatCabinMat);
+    this.dragonRaftMesh = createDrivableDragonRaftMesh(this.rowboatCabinMat);
+    this.rowboatGroup.add(this.duckBoatMesh, this.swanBoatMesh, this.dragonRaftMesh);
+    this.syncBoatVariantVisibility();
     this.rowboatGroup.position.copy(this.rowboatPos);
     this.rowboatGroup.rotation.y = this.rowboatYaw;
     this.rowboatGroup.traverse((o) => o.layers.set(1));
     this.group.add(this.rowboatGroup);
 
     // --- 3. 南岸码头 <-> 湖心岛自动摆渡游船（Ferry）---
+    const woodMat = toonMat({ color: '#b47844', rim: 0.75, roofMask: false });
     const fHull = new THREE.Mesh(new RoundedBoxGeometry(2.5, 0.78, 5.8, 2, 0.3), toonMat({ color: '#f6f2e8', rim: 0.85, roofMask: false }));
     fHull.position.set(0, 0.36, 0);
     fHull.castShadow = true;
@@ -297,6 +300,8 @@ export class PlayerController {
         this.ringBikeBell();
       } else if (code === 'KeyG') {
         this.triggerFerry();
+      } else if (code === 'KeyC') {
+        this.feedHandler?.();
       } else if (code === 'KeyE') {
         this.triggerFirework();
       } else if (code === 'KeyR') {
@@ -316,17 +321,14 @@ export class PlayerController {
     window.addEventListener('blur', this.onBlurBound);
   }
 
-  private createOar(side: -1 | 1, woodMat: THREE.Material, bladeMat: THREE.Material): THREE.Group {
-    const g = new THREE.Group();
-    g.position.set(side * 1.04, 0.72, 0.25);
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.2, 6), woodMat);
-    shaft.rotation.z = side * Math.PI * 0.36;
-    shaft.position.set(side * 0.85, -0.32, 0);
-    const blade = new THREE.Mesh(new RoundedBoxGeometry(0.12, 0.58, 0.28, 1, 0.03), bladeMat);
-    blade.rotation.z = side * Math.PI * 0.36;
-    blade.position.set(side * 1.65, -0.68, 0);
-    g.add(shaft, blade);
-    return g;
+  private syncBoatVariantVisibility(): void {
+    this.duckBoatMesh.visible = this.boatKind === 'duck';
+    this.swanBoatMesh.visible = this.boatKind === 'swan';
+    this.dragonRaftMesh.visible = this.boatKind === 'dragon_raft';
+  }
+
+  public setFeedHandler(handler: () => void): void {
+    this.feedHandler = handler;
   }
 
   public bindAudio(audio: AmbientAudioController): void {
@@ -339,6 +341,51 @@ export class PlayerController {
 
   public isRidingBike(): boolean {
     return this.activity === 'bike';
+  }
+
+  public isDrivingBoat(): boolean {
+    return this.activity === 'row';
+  }
+
+  public getBoatKind(): DrivableBoatKind {
+    return this.boatKind;
+  }
+
+  public setBoatKind(kind: DrivableBoatKind): void {
+    this.boatKind = kind;
+    this.syncBoatVariantVisibility();
+  }
+
+  public toggleBoatFromToolbar(kind?: DrivableBoatKind): boolean {
+    if (this.activity === 'row' && (!kind || kind === this.boatKind)) {
+      this.disembarkBoat();
+      return false;
+    }
+    if (kind) {
+      this.setBoatKind(kind);
+    }
+    if (this.activity === 'bike') {
+      this.dismountBike();
+    }
+    if (this.activity === 'ferry' || this.activity === 'ride_dragon') {
+      this.disembarkBoat();
+    }
+    this.stopFishing();
+
+    const distToBoat = Math.hypot(this.position.x - this.rowboatPos.x, this.position.z - this.rowboatPos.z);
+    if (distToBoat > 24 && this.activity !== 'swim') {
+      this.recallRowboat();
+    }
+    this.activity = 'row';
+    this.onBridge = false;
+    this.moveTarget = null;
+    this.rowboatSpeed = 0;
+    this.rowboatTurnLean = 0;
+    const seatY = this.boatKind === 'dragon_raft' ? WATER_LEVEL + 0.42 : WATER_LEVEL + 0.86;
+    this.position.set(this.rowboatPos.x, seatY, this.rowboatPos.z);
+    this.yaw = this.rowboatYaw;
+    this.audioRef?.playRowStroke();
+    return true;
   }
 
   public setDronePiloting(active: boolean, droneWorldPos?: THREE.Vector3): void {
@@ -524,7 +571,7 @@ export class PlayerController {
       this.rowboatPos.set(238, 0.08, -44);
       this.rowboatYaw = -Math.PI * 0.5;
     } else {
-      this.rowboatPos.set(93, 0.08, 43);
+      this.rowboatPos.set(94, 0.08, 41);
       this.rowboatYaw = -0.35;
     }
     this.rowboatSpeed = 0;
@@ -854,6 +901,7 @@ export class PlayerController {
   ): THREE.Vector4 {
     this.tmpWake.set(0, 0, 0, 0);
     this.bicycles.updateNightLights(nightFactor);
+    this.rowboatCabinMat.emissiveIntensity = THREE.MathUtils.smoothstep(nightFactor, 0.16, 0.92) * 1.6;
 
     // 自由更新摆渡船动画
     if (this.activity !== 'ferry') {
@@ -1099,10 +1147,10 @@ export class PlayerController {
       );
     } else if (this.activity === 'row') {
       const turnInput = -inRight;
-      this.rowboatYaw += turnInput * 1.9 * dt;
+      this.rowboatYaw += turnInput * 2.0 * dt;
       if (Math.abs(inForward) > 0.05) {
-        const accel = inForward * (sprinting ? 14.5 : 10.2);
-        this.rowboatSpeed = THREE.MathUtils.lerp(this.rowboatSpeed, accel, Math.min(1, dt * 3.0));
+        const accel = inForward * (sprinting ? 15.0 : 10.6);
+        this.rowboatSpeed = THREE.MathUtils.lerp(this.rowboatSpeed, accel, Math.min(1, dt * 3.2));
         this.oarPhase += dt * (inForward > 0 ? 7.5 : -6.0);
         this.rowSfxCooldown -= dt;
         if (this.rowSfxCooldown <= 0) {
@@ -1110,7 +1158,7 @@ export class PlayerController {
           this.audioRef?.playRowStroke();
         }
       } else {
-        this.rowboatSpeed *= Math.exp(-2.8 * dt);
+        this.rowboatSpeed *= Math.exp(-2.6 * dt);
       }
 
       const fwdX = Math.sin(this.rowboatYaw);
@@ -1118,19 +1166,21 @@ export class PlayerController {
       const candX = this.rowboatPos.x + fwdX * this.rowboatSpeed * dt;
       const candZ = this.rowboatPos.z + fwdZ * this.rowboatSpeed * dt;
 
-      if (getShoreSignedDistance(candX, candZ) <= -1.2) {
-        this.rowboatPos.x = candX;
-        this.rowboatPos.z = candZ;
+      if (getShoreSignedDistance(candX, candZ) <= -1.2 && getDockHeight(candX, candZ) === null) {
+        const cleared = this.resolveBridgePierCollision(candX, candZ);
+        this.rowboatPos.x = cleared.x;
+        this.rowboatPos.z = cleared.z;
       } else {
         this.rowboatSpeed *= 0.2;
       }
 
+      const speedRatio = THREE.MathUtils.clamp(Math.abs(this.rowboatSpeed) / 14.0, 0, 1);
+      this.rowboatTurnLean = THREE.MathUtils.lerp(this.rowboatTurnLean, turnInput * speedRatio * 0.14, Math.min(1, dt * 6));
       this.rowboatGroup.position.set(this.rowboatPos.x, WATER_LEVEL + 0.08 + Math.sin(elapsed * 2.2) * 0.04, this.rowboatPos.z);
-      this.rowboatGroup.rotation.y = this.rowboatYaw;
-      this.oarL.rotation.x = Math.sin(this.oarPhase) * 0.48;
-      this.oarR.rotation.x = Math.sin(this.oarPhase) * 0.48;
+      this.rowboatGroup.rotation.set(0, this.rowboatYaw, this.rowboatTurnLean);
 
-      this.position.set(this.rowboatPos.x, WATER_LEVEL + 0.56, this.rowboatPos.z);
+      const seatY = this.boatKind === 'dragon_raft' ? WATER_LEVEL + 0.42 : WATER_LEVEL + 0.86;
+      this.position.set(this.rowboatPos.x, seatY, this.rowboatPos.z);
       this.yaw = this.rowboatYaw;
 
       if (Math.abs(this.rowboatSpeed) > 0.6) {
@@ -1293,7 +1343,13 @@ export class PlayerController {
         actions.push({ id: 'board_dragon', keyHint: 'F', label: '登上游龙竹筏', highlight: true });
       }
       if (Math.hypot(px - this.rowboatPos.x, pz - this.rowboatPos.z) < 12.5) {
-        actions.push({ id: 'board_rowboat', keyHint: 'F', label: '上船自己划桨', highlight: true });
+        const boatLabel =
+          this.boatKind === 'duck'
+            ? '上船开小黄鸭'
+            : this.boatKind === 'swan'
+              ? '上船开白天鹅'
+              : '上船开游龙竹筏';
+        actions.push({ id: 'board_rowboat', keyHint: 'F', label: boatLabel, highlight: true });
       }
       if (nearDock) {
         actions.push({
@@ -1320,6 +1376,7 @@ export class PlayerController {
       lastCatch: this.lastCatch,
       totalFishCaught: this.totalFishCaught,
       fireworkStyle: this.fireworkStyle,
+      boatKind: this.boatKind,
       showActive: this.fireworks.isShowActive(),
       actions,
       pos: { x: px, y: this.position.y, z: pz },

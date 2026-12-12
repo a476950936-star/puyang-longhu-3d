@@ -2,10 +2,12 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { getShoreSignedDistance } from './layout';
 import { getGroundHeight } from './terrain';
+import type { FeedHotspot } from './feeding';
 
 export interface UnderwaterFishHandle {
   group: THREE.Group;
-  update: (elapsed: number, nightFactor?: number) => void;
+  setFeedHotspot: (target: FeedHotspot | null) => void;
+  update: (elapsed: number, nightFactor?: number, dt?: number) => void;
 }
 
 interface FishAgent {
@@ -20,6 +22,7 @@ interface FishAgent {
   scale: number;
   x: number;
   z: number;
+  y: number;
   yaw: number;
 }
 
@@ -110,6 +113,7 @@ export function createUnderwaterFish(): UnderwaterFishHandle {
         scale: 0.78 + (i % 5) * 0.14,
         x: sc.cx,
         z: sc.cz,
+        y: sc.baseDepth,
         yaw: 0,
       });
     }
@@ -166,6 +170,8 @@ export function createUnderwaterFish(): UnderwaterFishHandle {
   if (fishInst.instanceColor) fishInst.instanceColor.needsUpdate = true;
   group.add(fishInst);
 
+  let feedHotspot: FeedHotspot | null = null;
+
   const samplePath = (a: FishAgent, t: number): [number, number] => {
     const px = a.cx + Math.cos(t) * a.rx;
     const pz = a.figureEight
@@ -174,30 +180,61 @@ export function createUnderwaterFish(): UnderwaterFishHandle {
     return [px, pz];
   };
 
-  const updatePositions = (elapsed: number, nightFactor = 0) => {
+  const updatePositions = (elapsed: number, nightFactor = 0, dt = 0.016) => {
     timeUniform.value = elapsed;
     const nightDim = THREE.MathUtils.lerp(1.0, 0.55, nightFactor);
     fishMat.color.setRGB(nightDim, nightDim, nightDim);
 
+    const stepDt = Math.min(0.05, Math.max(0.001, dt));
+    const lerpXZ = Math.min(1, stepDt * 3.8);
+    const lerpY = Math.min(1, stepDt * 4.5);
+
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i];
       const t = elapsed * a.speed + a.phase;
-      const [px, pz] = samplePath(a, t);
-      const [nx, nz] = samplePath(a, t + 0.08);
+      let [tx, tz] = samplePath(a, t);
+      let targetDepth = a.baseDepth + Math.sin(elapsed * 1.4 + a.phase) * 0.08;
 
-      // 若轨迹偶尔过于贴岸，轻微向深水侧内收防止露头穿出地面
-      const sd = getShoreSignedDistance(px, pz);
-      const groundFloor = getGroundHeight(px, pz) + 0.24;
-      const targetY = Math.min(-0.36, Math.max(groundFloor, a.baseDepth + Math.sin(elapsed * 1.4 + a.phase) * 0.08));
+      if (feedHotspot && feedHotspot.strength > 0.02) {
+        const homeDist = Math.hypot(a.cx - feedHotspot.x, a.cz - feedHotspot.z);
+        if (homeDist < 72 && i % 3 !== 2) {
+          const orbitAng = elapsed * (1.25 + (i % 4) * 0.2) + a.phase * 1.9;
+          const orbitRad = 1.15 + (i % 6) * 0.55;
+          const fx = feedHotspot.x + Math.cos(orbitAng) * orbitRad;
+          const fz = feedHotspot.z + Math.sin(orbitAng) * orbitRad;
+          const blend = feedHotspot.strength * THREE.MathUtils.clamp(1.1 - homeDist / 80, 0.45, 1.0);
+          tx = THREE.MathUtils.lerp(tx, fx, blend);
+          tz = THREE.MathUtils.lerp(tz, fz, blend);
+          targetDepth = THREE.MathUtils.lerp(targetDepth, -0.26 - (i % 3) * 0.06, blend);
+        }
+      }
 
-      // 若该处水深不足，临时微潜入泥面之下平滑隐去避免穿帮
-      const safeY = sd > -1.6 ? groundFloor - 0.55 : targetY;
-      const dx = nx - px;
-      const dz = nz - pz;
-      const yaw = Math.atan2(-dx, -dz);
+      const moveDx = tx - a.x;
+      const moveDz = tz - a.z;
+      if (elapsed > 0) {
+        a.x += moveDx * lerpXZ;
+        a.z += moveDz * lerpXZ;
+      } else {
+        a.x = tx;
+        a.z = tz;
+      }
 
-      dummy.position.set(px, safeY, pz);
-      dummy.rotation.set(0, yaw, Math.sin(elapsed * 2.0 + a.phase) * 0.06);
+      const sd = getShoreSignedDistance(a.x, a.z);
+      const groundFloor = getGroundHeight(a.x, a.z) + 0.24;
+      const targetY = Math.min(-0.24, Math.max(groundFloor, targetDepth));
+      const safeTargetY = sd > -1.4 ? groundFloor - 0.55 : targetY;
+      a.y = elapsed > 0 ? THREE.MathUtils.lerp(a.y, safeTargetY, lerpY) : safeTargetY;
+
+      if (Math.hypot(moveDx, moveDz) > 0.015) {
+        const desiredYaw = Math.atan2(-moveDx, -moveDz);
+        let diff = desiredYaw - a.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        a.yaw += diff * Math.min(1, stepDt * 7.5);
+      }
+
+      dummy.position.set(a.x, a.y, a.z);
+      dummy.rotation.set(0, a.yaw, Math.sin(elapsed * 2.2 + a.phase) * 0.07);
       dummy.scale.setScalar(a.scale);
       dummy.updateMatrix();
       fishInst.setMatrixAt(i, dummy.matrix);
@@ -205,10 +242,13 @@ export function createUnderwaterFish(): UnderwaterFishHandle {
     fishInst.instanceMatrix.needsUpdate = true;
   };
 
-  updatePositions(0, 0);
+  updatePositions(0, 0, 0.016);
 
   return {
     group,
+    setFeedHotspot(target: FeedHotspot | null) {
+      feedHotspot = target;
+    },
     update: updatePositions,
   };
 }

@@ -20,6 +20,11 @@ import { createZeldaFountain } from './fountain';
 import { createUnderwaterFish } from './fish';
 import { createIslandBirds } from './birds';
 import { createMiniatureProps } from './props';
+import { createAdminLightShow, type AdminLightShowHandle } from './adminLightShow';
+import { createFeedingSystem, type FeedingSystemHandle } from './feeding';
+import { createLanternSystem, type LanternSystemHandle } from './lanterns';
+import { createSeasonalEffects } from './seasonalEffects';
+import { createLakesideNpcs } from './npcs';
 import { FireworkSystem } from './fireworks';
 import { PlayerController } from './player';
 
@@ -38,6 +43,9 @@ export interface LonghuWorldModule {
   readonly focusCenter: THREE.Vector3;
   readonly fireworks: FireworkSystem;
   readonly player: PlayerController;
+  readonly adminLightShow: AdminLightShowHandle;
+  readonly feeding: FeedingSystemHandle;
+  readonly lanterns: LanternSystemHandle;
   readonly cinemaArc: {
     startPos: THREE.Vector3;
     endPos: THREE.Vector3;
@@ -99,6 +107,21 @@ export function createLonghuWorld(): LonghuWorldModule {
   const miniatureProps = createMiniatureProps();
   root.add(miniatureProps.group);
 
+  const adminLightShow = createAdminLightShow();
+  root.add(adminLightShow.group);
+
+  const feeding = createFeedingSystem();
+  root.add(feeding.group);
+
+  const lanterns = createLanternSystem();
+  root.add(lanterns.group);
+
+  const seasonalEffects = createSeasonalEffects();
+  root.add(seasonalEffects.group);
+
+  const npcs = createLakesideNpcs();
+  root.add(npcs.group);
+
   const fireworks = new FireworkSystem();
   root.add(fireworks.group);
 
@@ -116,13 +139,24 @@ export function createLonghuWorld(): LonghuWorldModule {
     subtitle: '龙湖 · 塞尔达风格化开放世界',
     root,
     waterMesh: water.mesh,
-    aoSkipObjects: [water.mesh, ...foliage.aoSkipObjects, fountain.group],
+    aoSkipObjects: [
+      water.mesh,
+      ...foliage.aoSkipObjects,
+      fountain.group,
+      ...adminLightShow.aoSkipObjects,
+      ...feeding.aoSkipObjects,
+      ...lanterns.aoSkipObjects,
+      ...seasonalEffects.aoSkipObjects,
+    ],
     presets: CAMERA_PRESETS,
     defaultCameraPos: CAMERA_PRESETS[0].pos.clone(),
     defaultTarget: CAMERA_PRESETS[0].target.clone(),
     focusCenter: new THREE.Vector3(60, 10, -10),
     fireworks,
     player,
+    adminLightShow,
+    feeding,
+    lanterns,
     cinemaArc: {
       startPos: new THREE.Vector3(-290, 80, 22),
       endPos: new THREE.Vector3(340, 82, 24),
@@ -167,10 +201,18 @@ export function createLonghuWorld(): LonghuWorldModule {
       foliage.update(elapsed, tod, lastCamPos, season, player.isPlayMode() ? player.position : null);
       architecture.setNightFactor(tod.nightFactor);
       miniatureProps.setNightFactor(tod.nightFactor);
+      adminLightShow.update(elapsed, tod.nightFactor);
+      feeding.update(dt, elapsed);
+      const feedHotspot = feeding.getActiveHotspot();
+      underwaterFish.setFeedHotspot(feedHotspot);
+      islandBirds.setFeedHotspot(feedHotspot);
       traffic.update(elapsed, tod.nightFactor);
       fountain.update(elapsed, tod.nightFactor);
-      underwaterFish.update(elapsed, tod.nightFactor);
-      islandBirds.update(elapsed, tod.nightFactor);
+      underwaterFish.update(elapsed, tod.nightFactor, dt);
+      islandBirds.update(elapsed, tod.nightFactor, dt);
+      lanterns.update(elapsed, dt, tod.nightFactor);
+      seasonalEffects.update(elapsed, dt, tod, season);
+      npcs.update(elapsed, dt, tod.nightFactor, rainFactor);
     },
     preRender(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
       lastCamPos.copy(camera.position);

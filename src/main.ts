@@ -12,6 +12,9 @@ import { DroneHud } from './zelda/droneHud';
 import { CinemaDirector } from './camera/cinemaDirector';
 import { LandscapeVideoRecorder } from './camera/videoRecorder';
 import { RightControlDock, type QualityTier } from './ui/rightDock';
+import { LanternModal } from './ui/lanternModal';
+import { decodeLanternsFromParam, type LanternKind, type LanternStyleIndex } from './zelda/lanterns';
+import type { DrivableBoatKind } from './zelda/player';
 
 interface QualityConfig {
   maxDpr: number;
@@ -141,6 +144,7 @@ function bootstrap(): void {
     rightDock.sync({
       droneMode,
       bikeMode: playMode && longhuScene.player.isRidingBike(),
+      boatMode: playMode && longhuScene.player.isDrivingBoat(),
       playMode,
       cinemaEnabled: director.isAutoCinema(),
     });
@@ -202,6 +206,42 @@ function bootstrap(): void {
     snapThirdPersonCamera(13.5, 5.8);
     syncAllDockModes();
     playHud.sync(longhuScene.player.getSnapshot());
+  }
+
+  function toggleBoatMode(kind?: DrivableBoatKind): void {
+    if (droneMode) {
+      setDroneMode(false);
+    }
+    if (!playMode) {
+      playMode = true;
+      director.setPlayMode(true);
+      longhuScene.player.setPlayMode(true);
+    }
+    longhuScene.player.toggleBoatFromToolbar(kind);
+    snapThirdPersonCamera(14.5, 6.2);
+    syncAllDockModes();
+    playHud.sync(longhuScene.player.getSnapshot());
+  }
+
+  function feedFishAndBirds(): void {
+    const origin = playMode ? longhuScene.player.position : new THREE.Vector3(78, 1.3, 46);
+    const yaw = playMode ? longhuScene.player.heroGroup.rotation.y : Math.PI;
+    longhuScene.feeding.throwFood(origin, yaw, ambientAudio);
+  }
+  longhuScene.player.setFeedHandler(feedFishAndBirds);
+
+  function frameLanternById(id: string, immediate = false): void {
+    if (droneMode) setDroneMode(false);
+    if (playMode) setPlayMode(false);
+    const pPos = new THREE.Vector3();
+    const pTarget = new THREE.Vector3();
+    if (longhuScene.lanterns.getLanternCameraPose(id, pPos, pTarget)) {
+      director.setFollowRaft(false);
+      director.setAutoCinema(false);
+      if (immediate) director.snapToPose(pPos, pTarget);
+      else director.flyToPose(pPos, pTarget, 0.85);
+      rightDock.sync({ cinemaEnabled: false });
+    }
   }
 
   function applyQualityTier(tier: QualityTier, syncDofToTier = true): void {
@@ -342,14 +382,68 @@ function bootstrap(): void {
     }
   });
 
-  // 7. 游玩 HUD、无人机取景 HUD 与右侧悬浮操控栏
+  // 7. 游玩 HUD、无人机取景 HUD、祈愿放灯弹窗与右侧悬浮操控栏
   const appEl = document.getElementById('app')!;
+  const lanternModal = new LanternModal(appEl, {
+    getCurrentHours: () => currentHours,
+    onSubmit(data) {
+      if (data.switchToNight) {
+        currentHours = 21.0;
+        timePlaying = false;
+        todSystem.update(currentHours, true);
+        rightDock.sync({ hours: currentHours, timePlaying: false });
+      }
+      const origin = playMode ? longhuScene.player.position : new THREE.Vector3(78, 1.3, 46);
+      const yaw = playMode ? longhuScene.player.heroGroup.rotation.y : Math.PI;
+      const res = longhuScene.lanterns.releaseLantern({
+        kind: data.kind,
+        style: data.style,
+        message: data.message,
+        author: data.author,
+        originPos: origin,
+        yaw,
+        hours: currentHours,
+      });
+      ambientAudio.playLanternChime();
+      frameLanternById(res.lanternId, false);
+      lanternModal.showShareCard({
+        lanternId: res.lanternId,
+        kind: data.kind,
+        message: res.payload.m,
+        author: res.payload.a,
+        shareUrl: res.shareUrl,
+      });
+    },
+    onFocusLantern(id) {
+      frameLanternById(id, false);
+    },
+    onGetShareUrl: () => longhuScene.lanterns.getShareUrl(),
+  });
+
   const playHud = new PlayHud(appEl, {
     onExecuteAction(id) {
       if (id === 'ferry') longhuScene.player.triggerFerry();
       else longhuScene.player.triggerPrimaryAction();
       syncAllDockModes();
       playHud.sync(longhuScene.player.getSnapshot());
+    },
+    onSelectBoatKind(kind) {
+      if (longhuScene.player.isDrivingBoat()) {
+        longhuScene.player.setBoatKind(kind);
+      } else {
+        toggleBoatMode(kind);
+      }
+      syncAllDockModes();
+      playHud.sync(longhuScene.player.getSnapshot());
+    },
+    onFeedFishBirds() {
+      feedFishAndBirds();
+    },
+    onCycleLightShow() {
+      longhuScene.adminLightShow.cycleProgram();
+    },
+    onOpenLanternModal() {
+      lanternModal.open();
     },
     onFireworkSingle() {
       longhuScene.player.triggerFirework();
@@ -421,6 +515,7 @@ function bootstrap(): void {
       activePreset,
       droneMode,
       bikeMode: false,
+      boatMode: false,
       playMode,
       hours: currentHours,
       timePlaying,
@@ -442,6 +537,12 @@ function bootstrap(): void {
       },
       onToggleBikeMode() {
         toggleBikeMode();
+      },
+      onToggleBoatMode() {
+        toggleBoatMode();
+      },
+      onOpenLanternModal() {
+        lanternModal.open();
       },
       onTogglePlayMode() {
         setPlayMode(!playMode);
@@ -519,31 +620,85 @@ function bootstrap(): void {
     const px = params.has('x') ? parseFloat(params.get('x')!) : NaN;
     const pz = params.has('z') ? parseFloat(params.get('z')!) : NaN;
     const actParam = params.get('act');
-    const act = actParam === 'swim' || actParam === 'bike' || actParam === 'run' ? actParam : 'run';
-    if (Number.isFinite(px) && Number.isFinite(pz)) {
-      longhuScene.player.setPositionForTest(px, pz, act);
-      snapThirdPersonCamera(14, 5.8);
-      syncAllDockModes();
-      playHud.sync(longhuScene.player.getSnapshot());
-    } else if (act === 'bike') {
-      toggleBikeMode();
-    }
-    const camStr = params.get('cam');
-    if (camStr) {
-      const nums = camStr.split(',').map((s) => parseFloat(s));
-      if (nums.length === 6 && nums.every(Number.isFinite)) {
-        director.snapToPose(
-          new THREE.Vector3(nums[0], nums[1], nums[2]),
-          new THREE.Vector3(nums[3], nums[4], nums[5])
-        );
+    if (actParam === 'boat') {
+      const boatKindParam = params.get('boat');
+      const bk: DrivableBoatKind =
+        boatKindParam === 'swan' || boatKindParam === 'dragon_raft' ? boatKindParam : 'duck';
+      toggleBoatMode(bk);
+    } else {
+      const act = actParam === 'swim' || actParam === 'bike' || actParam === 'run' ? actParam : 'run';
+      if (Number.isFinite(px) && Number.isFinite(pz)) {
+        longhuScene.player.setPositionForTest(px, pz, act);
+        snapThirdPersonCamera(14, 5.8);
+        syncAllDockModes();
+        playHud.sync(longhuScene.player.getSnapshot());
+      } else if (act === 'bike') {
+        toggleBikeMode();
       }
+    }
+    if (params.get('feed') === '1') {
+      feedFishAndBirds();
     }
   } else if (params.get('mode') === 'drone') {
     setDroneMode(true);
   }
 
+  const sharedLanternParam = params.get('lantern');
+  if (sharedLanternParam) {
+    const sharedList = decodeLanternsFromParam(sharedLanternParam);
+    if (sharedList.length > 0) {
+      let firstId = '';
+      let firstPayload = sharedList[0];
+      sharedList.forEach((item, idx) => {
+        const res = longhuScene.lanterns.releaseLantern({
+          kind: item.k,
+          style: item.s,
+          message: item.m,
+          author: item.a,
+          originPos: new THREE.Vector3(item.x, 1.3, item.z),
+          yaw: Math.PI,
+          hours: item.h,
+          isShared: true,
+          exactPos: { x: item.x, z: item.z },
+        });
+        if (idx === 0) {
+          firstId = res.lanternId;
+          firstPayload = res.payload;
+        }
+      });
+      currentHours = firstPayload.h;
+      timePlaying = false;
+      todSystem.update(currentHours, true);
+      rightDock.sync({ hours: currentHours, timePlaying: false });
+      if (firstId) {
+        frameLanternById(firstId, true);
+        lanternModal.showShareCard({
+          lanternId: firstId,
+          kind: firstPayload.k,
+          message: firstPayload.m,
+          author: firstPayload.a,
+          shareUrl: window.location.href,
+          fromFriend: true,
+        });
+      }
+    }
+  }
+
+  const camStr = params.get('cam');
+  if (camStr) {
+    const nums = camStr.split(',').map((s) => parseFloat(s));
+    if (nums.length === 6 && nums.every(Number.isFinite)) {
+      director.setFollowRaft(false);
+      director.setAutoCinema(false);
+      director.snapToPose(
+        new THREE.Vector3(nums[0], nums[1], nums[2]),
+        new THREE.Vector3(nums[3], nums[4], nums[5])
+      );
+    }
+  }
+
   window.addEventListener('keydown', (e) => {
-    if (e.target instanceof HTMLInputElement) return;
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     if (e.key === 'h' || e.key === 'H') {
       document.body.classList.toggle('ui-hidden');
     } else if (!droneMode && e.key >= '1' && e.key <= '5') {
@@ -620,6 +775,57 @@ function bootstrap(): void {
       director.snapToPose(new THREE.Vector3(px, py, pz), new THREE.Vector3(tx, ty, tz));
     },
     toggleUi: () => document.body.classList.toggle('ui-hidden'),
+    boardBoat: (kind: DrivableBoatKind = 'duck') => toggleBoatMode(kind),
+    setBoatKind: (kind: DrivableBoatKind) => {
+      longhuScene.player.setBoatKind(kind);
+      syncAllDockModes();
+      playHud.sync(longhuScene.player.getSnapshot());
+    },
+    feedFishAndBirds: () => feedFishAndBirds(),
+    releaseLantern: (opts: {
+      kind?: LanternKind;
+      style?: LanternStyleIndex;
+      message?: string;
+      author?: string;
+      switchToNight?: boolean;
+      x?: number;
+      z?: number;
+    } = {}) => {
+      if (opts.switchToNight !== false) {
+        currentHours = 21.0;
+        timePlaying = false;
+        todSystem.update(currentHours, true);
+        rightDock.sync({ hours: currentHours, timePlaying: false });
+      }
+      const res = longhuScene.lanterns.releaseLantern({
+        kind: opts.kind ?? 'river',
+        style: opts.style ?? 0,
+        message: opts.message ?? '龙湖晚风温柔，岁岁皆胜意',
+        author: opts.author,
+        originPos: new THREE.Vector3(opts.x ?? 78, 1.3, opts.z ?? 44),
+        yaw: Math.PI,
+        hours: currentHours,
+        exactPos: typeof opts.x === 'number' && typeof opts.z === 'number' ? { x: opts.x, z: opts.z } : undefined,
+      });
+      lanternModal.showShareCard({
+        lanternId: res.lanternId,
+        kind: opts.kind ?? 'river',
+        message: res.payload.m,
+        author: res.payload.a,
+        shareUrl: res.shareUrl,
+      });
+      return res;
+    },
+    openLanternModal: (kind?: LanternKind) => lanternModal.open(kind),
+    cycleLightShow: () => longhuScene.adminLightShow.cycleProgram(),
+    getShareLanternUrl: () => longhuScene.lanterns.getShareUrl(),
+    getFeatureStats: () => ({
+      lightShowProgram: longhuScene.adminLightShow.getProgramIndex(),
+      boatKind: longhuScene.player.getBoatKind(),
+      drivingBoat: longhuScene.player.isDrivingBoat(),
+      featuredLanternCount: longhuScene.lanterns.getFeaturedLanterns().length,
+      feedHotspot: longhuScene.feeding.getActiveHotspot(),
+    }),
     getPlayState: () => longhuScene.player.getSnapshot(),
     getDroneState: () => drone.getSnapshot(),
     getState: () => ({
@@ -683,6 +889,8 @@ function bootstrap(): void {
     }
 
     longhuScene.update(elapsed, dt, todState, rainFactor, seasonState);
+    ambientAudio.updateSpatial(camera.position, todState.nightFactor, rainFactor, elapsed);
+    lanternModal.updateProjectedLabels(camera, longhuScene.lanterns.getFeaturedLanterns());
     if (playMode) {
       playHud.sync(longhuScene.player.getSnapshot());
       syncAllDockModes();

@@ -19,6 +19,8 @@ export interface RightDockCallbacks {
   onSelectPreset: (key: string) => void;
   onToggleDroneMode: () => void;
   onToggleBikeMode: () => void;
+  onToggleBoatMode: () => void;
+  onOpenLanternModal: () => void;
   onTogglePlayMode: () => void;
   onTimeChange: (hours: number) => void;
   onToggleTimePlay: () => void;
@@ -38,6 +40,7 @@ export interface RightDockState {
   activePreset: string;
   droneMode: boolean;
   bikeMode: boolean;
+  boatMode: boolean;
   playMode: boolean;
   hours: number;
   timePlaying: boolean;
@@ -75,10 +78,13 @@ export class RightControlDock {
   private readonly presetButtons = new Map<string, HTMLButtonElement>();
   private readonly droneBtn: HTMLButtonElement;
   private readonly bikeBtn: HTMLButtonElement;
+  private readonly boatBtn: HTMLButtonElement;
+  private readonly lanternBtn: HTMLButtonElement;
   private readonly playModeBtn: HTMLButtonElement;
   private readonly mobileRailDroneBtn: HTMLButtonElement;
   private readonly mobileRailBikeBtn: HTMLButtonElement;
   private readonly mobileRailPlayBtn: HTMLButtonElement;
+  private readonly mobileRailLanternBtn: HTMLButtonElement;
   private readonly mobileExpandBtn: HTMLButtonElement;
 
   private readonly timeSlider: HTMLInputElement;
@@ -134,6 +140,12 @@ export class RightControlDock {
     this.mobileRailPlayBtn.innerHTML = '<span>🏃</span><small>游玩</small>';
     this.mobileRailPlayBtn.addEventListener('click', () => callbacks.onTogglePlayMode());
 
+    this.mobileRailLanternBtn = document.createElement('button');
+    this.mobileRailLanternBtn.type = 'button';
+    this.mobileRailLanternBtn.className = 'rail-btn rail-lantern';
+    this.mobileRailLanternBtn.innerHTML = '<span>🏮</span><small>放灯</small>';
+    this.mobileRailLanternBtn.addEventListener('click', () => callbacks.onOpenLanternModal());
+
     const railHideBtn = document.createElement('button');
     railHideBtn.type = 'button';
     railHideBtn.className = 'rail-btn';
@@ -145,6 +157,7 @@ export class RightControlDock {
       this.mobileRailDroneBtn,
       this.mobileRailBikeBtn,
       this.mobileRailPlayBtn,
+      this.mobileRailLanternBtn,
       railHideBtn
     );
     this.container.appendChild(rail);
@@ -178,7 +191,25 @@ export class RightControlDock {
     this.playModeBtn.title = '切换第三人称开放世界自由探索（跑步/游泳/划船/钓鱼/烟花）';
     this.playModeBtn.addEventListener('click', () => callbacks.onTogglePlayMode());
 
-    modeSection.append(this.droneBtn, this.bikeBtn, this.playModeBtn);
+    const modeRow2 = document.createElement('div');
+    modeRow2.className = 'dock-modes-row-2';
+
+    this.boatBtn = document.createElement('button');
+    this.boatBtn.type = 'button';
+    this.boatBtn.className = 'pill-btn dock-sub-btn boat-btn';
+    this.boatBtn.textContent = '🦆 开小黄鸭';
+    this.boatBtn.title = '亲自驾驶小黄鸭 / 白天鹅 / 游龙竹筏畅游龙湖';
+    this.boatBtn.addEventListener('click', () => callbacks.onToggleBoatMode());
+
+    this.lanternBtn = document.createElement('button');
+    this.lanternBtn.type = 'button';
+    this.lanternBtn.className = 'pill-btn dock-sub-btn lantern-btn';
+    this.lanternBtn.textContent = '🏮 放祈愿灯';
+    this.lanternBtn.title = '放荷花河灯或孔明灯并生成专属祝福链接分享好友';
+    this.lanternBtn.addEventListener('click', () => callbacks.onOpenLanternModal());
+
+    modeRow2.append(this.boatBtn, this.lanternBtn);
+    modeSection.append(this.droneBtn, this.bikeBtn, this.playModeBtn, modeRow2);
     panel.appendChild(modeSection);
 
     const div1 = document.createElement('div');
@@ -390,6 +421,10 @@ export class RightControlDock {
       this.bikeBtn.classList.toggle('active', state.bikeMode);
       this.bikeBtn.textContent = state.bikeMode ? '🚲 下车停放' : '🚲 骑共享单车';
       this.mobileRailBikeBtn.classList.toggle('active', state.bikeMode);
+    }
+    if (typeof state.boatMode === 'boolean') {
+      this.boatBtn.classList.toggle('active', state.boatMode);
+      this.boatBtn.textContent = state.boatMode ? '🦆 靠岸下船' : '🦆 开小黄鸭';
     }
     if (typeof state.playMode === 'boolean') {
       this.playModeBtn.classList.toggle('active', state.playMode);

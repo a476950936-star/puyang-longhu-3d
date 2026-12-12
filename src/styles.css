@@ -213,6 +213,41 @@ body.ui-hidden #brand-header {
   gap: 5px;
 }
 
+.dock-modes-row-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.pill-btn.dock-sub-btn {
+  padding: 5px 4px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.pill-btn.boat-btn {
+  border-color: rgba(255, 206, 92, 0.42);
+  background: rgba(255, 206, 92, 0.10);
+  color: #fff2c6;
+}
+
+.pill-btn.boat-btn.active {
+  background: rgba(255, 198, 72, 0.34);
+  border-color: rgba(255, 222, 112, 0.95);
+  color: #ffffff;
+}
+
+.pill-btn.lantern-btn {
+  border-color: rgba(255, 148, 168, 0.45);
+  background: rgba(255, 132, 160, 0.12);
+  color: #ffdce6;
+}
+
+.pill-btn.lantern-btn:hover {
+  background: rgba(255, 132, 160, 0.28);
+  border-color: rgba(255, 172, 192, 0.85);
+}
+
 .dock-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -502,6 +537,11 @@ input[type='range'].capsule-slider::-moz-range-thumb {
   .rail-btn.rail-play.active {
     background: rgba(82, 208, 152, 0.30);
     border-color: rgba(114, 238, 182, 0.85);
+  }
+
+  .rail-btn.rail-lantern {
+    border-color: rgba(255, 156, 178, 0.45);
+    color: #ffdce6;
   }
 
   .right-dock-panel {
@@ -939,5 +979,224 @@ body.drone-mode-active #play-hud {
     font-size: 12px;
     font-weight: 600;
     touch-action: none;
+  }
+}
+
+/* ============================================================================
+ * 放河灯 / 孔明灯祈愿弹窗、分享浮卡与 3D 祝福轻气泡
+ * ============================================================================ */
+.lantern-bubble-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 26;
+  overflow: hidden;
+}
+
+.lantern-world-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(16, 22, 34, 0.72);
+  border: 1px solid rgba(255, 214, 138, 0.56);
+  backdrop-filter: blur(10px);
+  color: #fff6e2;
+  font-size: 11.5px;
+  white-space: nowrap;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.lantern-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(8, 12, 20, 0.55);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.lantern-modal-backdrop[hidden],
+.lantern-share-toast[hidden] {
+  display: none;
+}
+
+.lantern-modal-card {
+  width: min(380px, 100%);
+  padding: 16px;
+  border-radius: 18px;
+  background: var(--glass-bg);
+  border: 1px solid rgba(255, 218, 148, 0.35);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.48);
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lantern-modal-header,
+.lantern-toast-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff4d8;
+}
+
+.lantern-close-btn {
+  appearance: none;
+  border: none;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.85);
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.lantern-kind-row,
+.lantern-style-row,
+.lantern-toast-btns {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lantern-seg-btn,
+.lantern-chip-btn,
+.lantern-action-chip {
+  appearance: none;
+  flex: 1;
+  padding: 7px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.lantern-seg-btn.active,
+.lantern-chip-btn.active,
+.lantern-action-chip.primary {
+  background: rgba(244, 184, 106, 0.30);
+  border-color: rgba(255, 212, 128, 0.88);
+  color: #fff9ec;
+  font-weight: 600;
+}
+
+.lantern-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(10, 14, 22, 0.55);
+  color: #fff;
+  font-size: 13px;
+  outline: none;
+}
+
+.lantern-input:focus {
+  border-color: rgba(255, 212, 128, 0.85);
+}
+
+.lantern-quick-wishes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.lantern-wish-pill {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.lantern-night-opt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.86);
+  cursor: pointer;
+}
+
+.lantern-submit-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 214, 130, 0.9);
+  background: linear-gradient(135deg, rgba(246, 168, 78, 0.85), rgba(232, 98, 128, 0.82));
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 9px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  box-shadow: 0 8px 22px rgba(236, 120, 96, 0.35);
+}
+
+.lantern-share-toast {
+  position: fixed;
+  top: max(18px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 42;
+  width: min(360px, calc(100vw - 88px));
+  padding: 10px 13px;
+  border-radius: 15px;
+  background: rgba(16, 22, 34, 0.84);
+  border: 1px solid rgba(255, 214, 134, 0.65);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  color: #fff;
+}
+
+.lantern-toast-title {
+  font-size: 12.5px;
+}
+
+.lantern-toast-body {
+  font-size: 13px;
+  color: #fff4db;
+  line-height: 1.4;
+}
+
+.lantern-action-chip {
+  flex: none;
+  font-size: 11px;
+  padding: 5px 9px;
+}
+
+@media (max-width: 768px) {
+  .lantern-world-label {
+    max-width: 175px;
+    font-size: 11px;
+  }
+  .lantern-share-toast {
+    top: max(48px, calc(env(safe-area-inset-top) + 38px));
+    left: 12px;
+    transform: none;
+    width: min(310px, calc(100vw - 74px));
   }
 }
