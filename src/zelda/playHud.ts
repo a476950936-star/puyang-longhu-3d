@@ -44,6 +44,7 @@ export class PlayHud {
   private readonly root: HTMLDivElement;
   private readonly statusText: HTMLSpanElement;
   private readonly fishCountText: HTMLSpanElement;
+  private readonly cicadaCountText: HTMLSpanElement;
   private readonly contextRow: HTMLDivElement;
   private readonly styleButtons = new Map<FireworkStyle, HTMLButtonElement>();
   private readonly showBtn: HTMLButtonElement;
@@ -68,7 +69,9 @@ export class PlayHud {
     this.statusText.className = 'play-status-text';
     this.fishCountText = document.createElement('span');
     this.fishCountText.className = 'play-fish-badge';
-    statusLine.append(this.statusText, this.fishCountText);
+    this.cicadaCountText = document.createElement('span');
+    this.cicadaCountText.className = 'play-cicada-badge';
+    statusLine.append(this.statusText, this.fishCountText, this.cicadaCountText);
 
     const quickRow = document.createElement('div');
     quickRow.className = 'play-quick-row';
@@ -141,7 +144,7 @@ export class PlayHud {
 
     const hintLine = document.createElement('div');
     hintLine.className = 'play-hint-line';
-    hintLine.textContent = 'WASD 移动 · Space 跳 · F 上下车/船/钓鱼 · C 喂鱼喂鸟 · B 车铃 · 点烟花造型立刻燃放';
+    hintLine.textContent = 'WASD 移动 · Space 跳 · F 互动(单车/船/游龙/捉金蝉/钓鱼) · L 手电筒 · C 喂鱼鸟 · 点烟花立刻燃放';
 
     actionWrap.append(this.contextRow, fwRow, hintLine);
     this.root.appendChild(actionWrap);
@@ -236,6 +239,7 @@ export class PlayHud {
     const actText = snap.activity === 'row' ? BOAT_LABELS[snap.boatKind] : ACTIVITY_LABELS[snap.activity];
     this.statusText.textContent = `${snap.locationName} · ${actText}`;
     this.fishCountText.textContent = `🐟 ${snap.totalFishCaught}`;
+    this.cicadaCountText.textContent = `🪲 ${snap.cicadaCount}`;
 
     this.styleButtons.forEach((btn, style) => {
       btn.classList.toggle('active', style === snap.fireworkStyle);

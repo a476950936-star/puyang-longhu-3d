@@ -314,7 +314,8 @@ export interface BoatsAndDragonHandle {
   getDragonRaftCameraPose: (outPos: THREE.Vector3, outTarget: THREE.Vector3) => void;
   getDragonRaftRiderPose: (outPos: THREE.Vector3) => number;
   getNearestRaftSegmentDistance: (x: number, z: number) => number;
-  update: (elapsed: number, nightFactor: number, sunsetFactor: number) => void;
+  summonRaftApproachPier: () => void;
+  update: (elapsed: number, dt: number, nightFactor: number, sunsetFactor: number) => void;
 }
 
 /** 创建 6 艘多造型巡航游船（2 小黄鸭 + 2 白天鹅 + 2 经典游船）+ 1 条 11 截游龙竹筏 */
@@ -454,16 +455,32 @@ export function createZeldaBoatsAndDragonRaft(): BoatsAndDragonHandle {
   const boatPos = new THREE.Vector3();
   const boatTan = new THREE.Vector3();
 
-  function update(elapsed: number, nightFactor: number, sunsetFactor: number): void {
-    const nightGlow = THREE.MathUtils.smoothstep(nightFactor, 0.16, 0.92);
-    const raftGlow = Math.max(nightGlow, sunsetFactor * 0.42);
+  // 预计算靠近南岸码头（西侧约 30m 正在东驶靠岸）的航线进度
+  let pierApproachFrac = 0.36;
+  let bestApproachScore = 1e9;
+  for (let i = 0; i < 240; i++) {
+    const f = i / 240;
+    raftRoute.getPointAt(f, tmpPt);
+    raftRoute.getTangentAt(f, tmpTan);
+    // 目标位置：龙头在 (50, 20) 附近、正朝东南 (+X, +Z) 驶向南岸码头 (78, 30)
+    if (tmpTan.x > 0 && tmpPt.x > 24 && tmpPt.x < 68 && tmpPt.z > 4) {
+      const distToTarget = Math.hypot(tmpPt.x - 50, tmpPt.z - 20);
+      if (distToTarget < bestApproachScore) {
+        bestApproachScore = distToTarget;
+        pierApproachFrac = f;
+      }
+    }
+  }
 
-    const headFrac = (0.36 + elapsed * 0.0085) % 1.0;
+  let raftFrac = pierApproachFrac;
+  let lastElapsed = 0;
+
+  function syncRaftSegments(elapsed: number): void {
     let headFwdX = 1;
     let headFwdZ = 0;
 
     for (let i = 0; i < raftSegmentCount; i++) {
-      const segFrac = (((headFrac - i * segmentArcStep) % 1.0) + 1.0) % 1.0;
+      const segFrac = (((raftFrac - i * segmentArcStep) % 1.0) + 1.0) % 1.0;
       raftRoute.getPointAt(segFrac, tmpPt);
       raftRoute.getTangentAt(segFrac, tmpTan);
 
@@ -487,6 +504,19 @@ export function createZeldaBoatsAndDragonRaft(): BoatsAndDragonHandle {
       headFwdX,
       headFwdZ
     );
+  }
+
+  function update(elapsed: number, dt: number, nightFactor: number, sunsetFactor: number): void {
+    lastElapsed = elapsed;
+    const nightGlow = THREE.MathUtils.smoothstep(nightFactor, 0.16, 0.92);
+    const raftGlow = Math.max(nightGlow, sunsetFactor * 0.42);
+
+    const headNow = raftWorldPositions[0];
+    const nearSouthPierWindow = headNow.x >= 64 && headNow.x <= 100 && headNow.z > 16;
+    const raftSpeed = nearSouthPierWindow ? 0.0068 : 0.0155;
+    raftFrac = (raftFrac + dt * raftSpeed) % 1.0;
+
+    syncRaftSegments(elapsed);
 
     boatCabinLightMat.emissiveIntensity = nightGlow * 1.6;
     lanternMat.emissiveIntensity = raftGlow * 2.2;
@@ -518,7 +548,8 @@ export function createZeldaBoatsAndDragonRaft(): BoatsAndDragonHandle {
     }
   }
 
-  update(0, 0, 0);
+  syncRaftSegments(0);
+  update(0, 0, 0, 0);
 
   return {
     group,
@@ -544,12 +575,22 @@ export function createZeldaBoatsAndDragonRaft(): BoatsAndDragonHandle {
     },
     getNearestRaftSegmentDistance(x: number, z: number): number {
       let minD = 9999;
-      for (let i = 1; i <= 8 && i < raftWorldPositions.length; i++) {
+      for (let i = 0; i <= 9 && i < raftWorldPositions.length; i++) {
         const rp = raftWorldPositions[i];
         const d = Math.hypot(x - rp.x, z - rp.z);
         if (d < minD) minD = d;
       }
       return minD;
+    },
+    summonRaftApproachPier() {
+      const head = raftWorldPositions[0];
+      raftRoute.getTangentAt(raftFrac, tmpTan);
+      // 仅当龙头已在码头西侧正朝东驶向码头、或恰好停留在码头正前方时保留当前位置；否则立即调至西侧 ~30m 处迎面驶来
+      const isApproachingOrAtPier = tmpTan.x > 0.2 && head.z > 6 && head.x >= 34 && head.x <= 84;
+      if (!isApproachingOrAtPier) {
+        raftFrac = pierApproachFrac;
+        syncRaftSegments(lastElapsed);
+      }
     },
     update,
   };

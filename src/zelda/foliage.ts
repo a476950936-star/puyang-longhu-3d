@@ -29,6 +29,7 @@ export interface TreeSpec {
 export interface FoliageHandle {
   group: THREE.Group;
   aoSkipObjects: THREE.Object3D[];
+  treeSpecs: TreeSpec[];
   setDensity: (ratio: number) => void;
   update: (
     elapsed: number,
@@ -1192,6 +1193,7 @@ export function createZeldaFoliage(): FoliageHandle {
   return {
     group,
     aoSkipObjects: [broadleafInst, willowInst, pineInst, bushInst, grassInst, flowerInst, motes],
+    treeSpecs: trees,
     setDensity(ratio: number) {
       currentDensity = THREE.MathUtils.clamp(ratio, 0.35, 1.0);
       grassInst.count = Math.floor(gCount * currentDensity);

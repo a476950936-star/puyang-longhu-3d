@@ -27,6 +27,7 @@ export interface RightDockCallbacks {
   onWaitOrBoardDragon: () => void;
   onOpenLanternModal: () => void;
   onFeedFishBirds: () => void;
+  onToggleFlashlight: () => void;
   onTimeChange: (hours: number) => void;
   onToggleTimePlay: () => void;
   onSeasonChange: (seasonValue: number) => void;
@@ -48,6 +49,7 @@ export interface RightDockState {
   bikeMode: boolean;
   boatMode: boolean;
   ridingDragon: boolean;
+  flashlightOn: boolean;
   activeBoatKind: DrivableBoatKind;
   playMode: boolean;
   hours: number;
@@ -94,6 +96,7 @@ export class RightControlDock {
   private readonly droneBtn: HTMLButtonElement;
   private readonly bikeBtn: HTMLButtonElement;
   private readonly dragonRideBtn: HTMLButtonElement;
+  private readonly flashlightBtn: HTMLButtonElement;
   private readonly boatKindButtons = new Map<DrivableBoatKind, HTMLButtonElement>();
 
   private readonly mobileRailOverviewBtn: HTMLButtonElement;
@@ -299,7 +302,15 @@ export class RightControlDock {
     feedBtn.addEventListener('click', () => callbacks.onFeedFishBirds());
 
     lakeRow.append(lanternBtn, feedBtn);
-    this.playBody.append(modeSection, boatTitle, boatList, lakeRow);
+
+    this.flashlightBtn = document.createElement('button');
+    this.flashlightBtn.type = 'button';
+    this.flashlightBtn.className = 'pill-btn dock-sub-btn flashlight-btn';
+    this.flashlightBtn.textContent = '🔦 夏夜照金蝉';
+    this.flashlightBtn.title = '打开手电筒照向湖边树干寻找金蝉（知了猴），按 F 捉住 (快捷键 L)';
+    this.flashlightBtn.addEventListener('click', () => callbacks.onToggleFlashlight());
+
+    this.playBody.append(modeSection, boatTitle, boatList, lakeRow, this.flashlightBtn);
     panel.appendChild(this.playBody);
 
     const div2 = document.createElement('div');
@@ -499,6 +510,9 @@ export class RightControlDock {
     });
     this.dragonRideBtn.classList.toggle('active', s.ridingDragon);
     this.dragonRideBtn.textContent = s.ridingDragon ? '⚓ 离开游龙竹筏' : '🐉 码头乘游龙';
+
+    this.flashlightBtn.classList.toggle('active', s.flashlightOn);
+    this.flashlightBtn.textContent = s.flashlightOn ? '🔦 收起手电筒' : '🔦 夏夜照金蝉';
 
     if (typeof state.hours === 'number') {
       const formatted = formatHours(state.hours);

@@ -8,6 +8,7 @@ import { FOUNTAIN_ORIGIN, getShoreSignedDistance } from '../zelda/layout';
 export class AmbientAudioController {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private spatialGain: GainNode | null = null;
   private noteTimer: number | null = null;
   private enabled = false;
   private step = 0;
@@ -16,7 +17,8 @@ export class AmbientAudioController {
   private noiseSource: AudioBufferSourceNode | null = null;
   private waterGain: GainNode | null = null;
   private fountainGain: GainNode | null = null;
-  private bioCooldown = 1.8;
+  private bioCooldown = 1.6;
+  private cicadaPhase = 0;
 
   // 中国传统宫商角徵羽五声音阶频率（D调温润音域）
   private readonly scaleHz = [293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25];
@@ -43,6 +45,10 @@ export class AmbientAudioController {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = 0.0001;
       this.masterGain.connect(this.ctx.destination);
+
+      this.spatialGain = this.ctx.createGain();
+      this.spatialGain.gain.value = 0.0001;
+      this.spatialGain.connect(this.ctx.destination);
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
@@ -61,6 +67,12 @@ export class AmbientAudioController {
     this.masterGain.gain.setValueAtTime(Math.max(0.0001, this.masterGain.gain.value), now);
     this.masterGain.gain.linearRampToValueAtTime(0.08, now + 0.65);
 
+    if (this.spatialGain) {
+      this.spatialGain.gain.cancelScheduledValues(now);
+      this.spatialGain.gain.setValueAtTime(Math.max(0.0001, this.spatialGain.gain.value), now);
+      this.spatialGain.gain.linearRampToValueAtTime(0.24, now + 0.65);
+    }
+
     this.scheduleNextNote();
     this.startSpatialLoops();
     this.noteTimer = window.setInterval(() => {
@@ -69,7 +81,7 @@ export class AmbientAudioController {
   }
 
   private startSpatialLoops(): void {
-    if (!this.ctx || !this.masterGain || this.noiseSource) return;
+    if (!this.ctx || !this.spatialGain || this.noiseSource) return;
     const ctx = this.ctx;
     const sampleRate = ctx.sampleRate;
     const len = sampleRate * 2;
@@ -88,7 +100,7 @@ export class AmbientAudioController {
 
     const waterLp = ctx.createBiquadFilter();
     waterLp.type = 'lowpass';
-    waterLp.frequency.value = 420;
+    waterLp.frequency.value = 440;
     this.waterGain = ctx.createGain();
     this.waterGain.gain.value = 0.0;
 
@@ -99,8 +111,8 @@ export class AmbientAudioController {
     this.fountainGain = ctx.createGain();
     this.fountainGain.gain.value = 0.0;
 
-    src.connect(waterLp).connect(this.waterGain).connect(this.masterGain);
-    src.connect(fountainBp).connect(this.fountainGain).connect(this.masterGain);
+    src.connect(waterLp).connect(this.waterGain).connect(this.spatialGain);
+    src.connect(fountainBp).connect(this.fountainGain).connect(this.spatialGain);
     src.start();
     this.noiseSource = src;
   }
@@ -120,61 +132,66 @@ export class AmbientAudioController {
   }
 
   public updateSpatial(cameraPos: THREE.Vector3, nightFactor: number, rainFactor: number, elapsed = 0): void {
-    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    if (!this.enabled || !this.ctx || !this.spatialGain) return;
     const now = this.ctx.currentTime;
-    const altAtten = THREE.MathUtils.clamp(1 - (cameraPos.y - 6) / 72, 0.08, 1);
+    const altAtten = THREE.MathUtils.clamp(1 - (cameraPos.y - 6) / 76, 0.14, 1);
 
     // 1. 湖水拍岸声
     if (this.waterGain) {
       const sd = getShoreSignedDistance(cameraPos.x, cameraPos.z);
-      const nearLake = sd <= 0 ? 1.0 : THREE.MathUtils.clamp(1 - sd / 38, 0, 1);
-      const waveLfo = 0.72 + 0.28 * Math.sin(elapsed * 1.4);
-      const targetWater = nearLake * altAtten * waveLfo * 0.22;
+      const nearLake = sd <= 0 ? 1.0 : THREE.MathUtils.clamp(1 - sd / 46, 0.08, 1);
+      const waveLfo = 0.72 + 0.28 * Math.sin(elapsed * 1.35);
+      const targetWater = nearLake * altAtten * waveLfo * 0.42;
       this.waterGain.gain.setTargetAtTime(targetWater, now, 0.12);
     }
 
     // 2. 喷泉水柱声
     if (this.fountainGain) {
       const distF = Math.hypot(cameraPos.x - FOUNTAIN_ORIGIN.x, cameraPos.z - FOUNTAIN_ORIGIN.z);
-      const fWeight = THREE.MathUtils.clamp(1 - distF / 90, 0, 1);
-      this.fountainGain.gain.setTargetAtTime(fWeight * altAtten * 0.28, now, 0.12);
+      const fWeight = THREE.MathUtils.clamp(1 - distF / 95, 0, 1);
+      this.fountainGain.gain.setTargetAtTime(fWeight * altAtten * 0.48, now, 0.12);
     }
 
-    // 3. 白天轻脆鸟鸣 / 夏夜柔和虫鸣
+    // 3. 白天轻脆鸟鸣 / 夏夜知了蝉鸣与蟋蟀虫吟
     this.bioCooldown -= 0.016;
     if (this.bioCooldown <= 0 && rainFactor < 0.4) {
       if (nightFactor < 0.45) {
-        this.bioCooldown = 2.6 + Math.random() * 2.8;
+        this.bioCooldown = 2.4 + Math.random() * 2.4;
         this.triggerBirdChirp(altAtten);
       } else {
-        this.bioCooldown = 2.0 + Math.random() * 2.0;
-        this.triggerCricketPulse(altAtten);
+        this.bioCooldown = 2.1 + Math.random() * 1.9;
+        this.cicadaPhase++;
+        if (this.cicadaPhase % 2 === 0) {
+          this.triggerSummerCicada(altAtten);
+        } else {
+          this.triggerCricketPulse(altAtten);
+        }
       }
     }
   }
 
   private triggerBirdChirp(atten: number): void {
-    if (!this.ctx || !this.masterGain) return;
+    if (!this.ctx || !this.spatialGain) return;
     const now = this.ctx.currentTime;
     const baseHz = 2450 + Math.random() * 1250;
     [0, 0.11].forEach((off, idx) => {
-      if (!this.ctx || !this.masterGain) return;
+      if (!this.ctx || !this.spatialGain) return;
       const osc = this.ctx.createOscillator();
       const g = this.ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(baseHz + idx * 320, now + off);
       osc.frequency.exponentialRampToValueAtTime(baseHz + 580, now + off + 0.07);
       g.gain.setValueAtTime(0.0001, now + off);
-      g.gain.linearRampToValueAtTime(0.085 * atten, now + off + 0.015);
+      g.gain.linearRampToValueAtTime(0.16 * atten, now + off + 0.015);
       g.gain.exponentialRampToValueAtTime(0.0001, now + off + 0.09);
-      osc.connect(g).connect(this.masterGain);
+      osc.connect(g).connect(this.spatialGain);
       osc.start(now + off);
       osc.stop(now + off + 0.1);
     });
   }
 
   private triggerCricketPulse(atten: number): void {
-    if (!this.ctx || !this.masterGain) return;
+    if (!this.ctx || !this.spatialGain) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -183,13 +200,72 @@ export class AmbientAudioController {
     g.gain.setValueAtTime(0.0001, now);
     for (let k = 0; k < 4; k++) {
       const t = now + k * 0.065;
-      g.gain.linearRampToValueAtTime(0.045 * atten, t + 0.015);
-      g.gain.linearRampToValueAtTime(0.002, t + 0.05);
+      g.gain.linearRampToValueAtTime(0.095 * atten, t + 0.015);
+      g.gain.linearRampToValueAtTime(0.004, t + 0.05);
     }
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.3);
-    osc.connect(g).connect(this.masterGain);
+    osc.connect(g).connect(this.spatialGain);
     osc.start(now);
     osc.stop(now + 0.32);
+  }
+
+  /** 夏夜树梢柔和知了/金蝉鸣叫声「知了—知了—」 */
+  private triggerSummerCicada(atten: number): void {
+    if (!this.ctx || !this.spatialGain) return;
+    const now = this.ctx.currentTime;
+    [0, 0.24].forEach((off, idx) => {
+      if (!this.ctx || !this.spatialGain) return;
+      const osc = this.ctx.createOscillator();
+      const mod = this.ctx.createOscillator();
+      const modGain = this.ctx.createGain();
+      const g = this.ctx.createGain();
+
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(idx === 0 ? 5200 : 4950, now + off);
+      mod.type = 'sine';
+      mod.frequency.setValueAtTime(28, now + off);
+      modGain.gain.setValueAtTime(320, now + off);
+      mod.connect(modGain).connect(osc.frequency);
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(4800, now + off);
+      bp.Q.setValueAtTime(2.5, now + off);
+
+      g.gain.setValueAtTime(0.0001, now + off);
+      g.gain.linearRampToValueAtTime(0.075 * atten, now + off + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + off + 0.19);
+
+      osc.connect(bp).connect(g).connect(this.spatialGain);
+      osc.start(now + off);
+      mod.start(now + off);
+      osc.stop(now + off + 0.21);
+      mod.stop(now + off + 0.21);
+    });
+  }
+
+  /** 找金蝉靠近树干时的提示蝉鸣（即使背景音乐未开也有微弱反馈） */
+  public playCicadaCue(proximity = 0.7): void {
+    const ctx = this.ensureAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const vol = THREE.MathUtils.clamp(proximity, 0.25, 1.0) * 0.042;
+    [0, 0.16].forEach((off, idx) => {
+      const osc = ctx.createOscillator();
+      const bp = ctx.createBiquadFilter();
+      const g = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(idx === 0 ? 5350 : 5020, now + off);
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(4900, now + off);
+      bp.Q.setValueAtTime(2.4, now + off);
+      g.gain.setValueAtTime(0.0001, now + off);
+      g.gain.linearRampToValueAtTime(vol, now + off + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + off + 0.14);
+      osc.connect(bp).connect(g).connect(ctx.destination);
+      osc.start(now + off);
+      osc.stop(now + off + 0.15);
+    });
   }
 
   private scheduleNextNote(): void {
@@ -240,6 +316,12 @@ export class AmbientAudioController {
       this.masterGain.gain.cancelScheduledValues(now);
       this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now);
       this.masterGain.gain.linearRampToValueAtTime(0.0001, now + 0.35);
+    }
+    if (this.ctx && this.spatialGain) {
+      const now = this.ctx.currentTime;
+      this.spatialGain.gain.cancelScheduledValues(now);
+      this.spatialGain.gain.setValueAtTime(this.spatialGain.gain.value, now);
+      this.spatialGain.gain.linearRampToValueAtTime(0.0001, now + 0.35);
     }
   }
 

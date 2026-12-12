@@ -25,6 +25,7 @@ import { createFeedingSystem, type FeedingSystemHandle } from './feeding';
 import { createLanternSystem, type LanternSystemHandle } from './lanterns';
 import { createSeasonalEffects } from './seasonalEffects';
 import { createLakesideNpcs } from './npcs';
+import { createCicadaHuntSystem, type CicadaHuntHandle } from './cicadaHunt';
 import { FireworkSystem } from './fireworks';
 import { PlayerController } from './player';
 
@@ -46,6 +47,7 @@ export interface LonghuWorldModule {
   readonly adminLightShow: AdminLightShowHandle;
   readonly feeding: FeedingSystemHandle;
   readonly lanterns: LanternSystemHandle;
+  readonly cicadaHunt: CicadaHuntHandle;
   readonly cinemaArc: {
     startPos: THREE.Vector3;
     endPos: THREE.Vector3;
@@ -122,10 +124,13 @@ export function createLonghuWorld(): LonghuWorldModule {
   const npcs = createLakesideNpcs();
   root.add(npcs.group);
 
+  const cicadaHunt = createCicadaHuntSystem(foliage.treeSpecs);
+  root.add(cicadaHunt.group);
+
   const fireworks = new FireworkSystem();
   root.add(fireworks.group);
 
-  const player = new PlayerController(fireworks, boatsAndDragon);
+  const player = new PlayerController(fireworks, boatsAndDragon, cicadaHunt);
   root.add(player.group);
 
   const lastCamPos = CAMERA_PRESETS[0].pos.clone();
@@ -147,6 +152,7 @@ export function createLonghuWorld(): LonghuWorldModule {
       ...feeding.aoSkipObjects,
       ...lanterns.aoSkipObjects,
       ...seasonalEffects.aoSkipObjects,
+      ...cicadaHunt.aoSkipObjects,
     ],
     presets: CAMERA_PRESETS,
     defaultCameraPos: CAMERA_PRESETS[0].pos.clone(),
@@ -157,6 +163,7 @@ export function createLonghuWorld(): LonghuWorldModule {
     adminLightShow,
     feeding,
     lanterns,
+    cicadaHunt,
     cinemaArc: {
       startPos: new THREE.Vector3(-290, 80, 22),
       endPos: new THREE.Vector3(340, 82, 24),
@@ -186,7 +193,7 @@ export function createLonghuWorld(): LonghuWorldModule {
       updateToonUniforms(tod, elapsed, season, rainFactor);
       terrain.setRainFactor(rainFactor);
       if (season) terrain.setSeason(season);
-      boatsAndDragon.update(elapsed, tod.nightFactor, tod.sunsetFactor);
+      boatsAndDragon.update(elapsed, dt, tod.nightFactor, tod.sunsetFactor);
       player.bicycles.updateNightLights(tod.nightFactor);
       fireworks.update(dt);
       water.update(

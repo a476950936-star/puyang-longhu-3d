@@ -24,6 +24,7 @@ import {
   createYellowDuckBoatMesh,
   type BoatsAndDragonHandle,
 } from './boats';
+import type { CicadaCatchResult, CicadaHuntHandle } from './cicadaHunt';
 import type { AmbientAudioController } from '../core/ambientAudio';
 
 export type PlayerActivity = 'run' | 'swim' | 'bike' | 'row' | 'ferry' | 'ride_dragon' | 'fish';
@@ -37,7 +38,17 @@ export interface FishCatchItem {
 }
 
 export interface PlayerContextAction {
-  id: 'fish' | 'board_rowboat' | 'disembark' | 'ferry' | 'board_dragon' | 'wait_dragon' | 'pull_fish' | 'mount_bike' | 'dismount_bike';
+  id:
+    | 'fish'
+    | 'catch_cicada'
+    | 'board_rowboat'
+    | 'disembark'
+    | 'ferry'
+    | 'board_dragon'
+    | 'wait_dragon'
+    | 'pull_fish'
+    | 'mount_bike'
+    | 'dismount_bike';
   keyHint: string;
   label: string;
   highlight?: boolean;
@@ -54,6 +65,8 @@ export interface PlayerSnapshot {
   fishPhase: FishPhase;
   lastCatch: FishCatchItem | null;
   totalFishCaught: number;
+  cicadaCount: number;
+  flashlightOn: boolean;
   fireworkStyle: FireworkStyle;
   boatKind: DrivableBoatKind;
   showActive: boolean;
@@ -194,6 +207,8 @@ export class PlayerController {
   private readonly buildingColliders = getAllBuildingColliders();
   private readonly bridgePiers = getAllPiers();
   private audioRef: AmbientAudioController | null = null;
+  private cicadaCatchHandler: ((res: CicadaCatchResult) => void) | null = null;
+  private flashlightToggleHandler: (() => void) | null = null;
 
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
   private readonly onKeyUpBound: (e: KeyboardEvent) => void;
@@ -201,7 +216,8 @@ export class PlayerController {
 
   constructor(
     private readonly fireworks: FireworkSystem,
-    private readonly boats: BoatsAndDragonHandle
+    private readonly boats: BoatsAndDragonHandle,
+    private readonly cicadaHunt: CicadaHuntHandle
   ) {
     this.heroGroup.visible = true;
     this.position.set(68, getGroundHeight(68, 66), 66);
@@ -298,6 +314,8 @@ export class PlayerController {
         this.ringBikeBell();
       } else if (code === 'KeyG') {
         this.triggerFerry();
+      } else if (code === 'KeyL') {
+        this.flashlightToggleHandler?.();
       } else if (code === 'KeyC') {
         this.feedHandler?.();
       } else if (code === 'KeyE') {
@@ -326,6 +344,22 @@ export class PlayerController {
 
   public setFeedHandler(handler: () => void): void {
     this.feedHandler = handler;
+  }
+
+  public setCicadaCatchHandler(handler: (res: CicadaCatchResult) => void): void {
+    this.cicadaCatchHandler = handler;
+  }
+
+  public setFlashlightToggleHandler(handler: () => void): void {
+    this.flashlightToggleHandler = handler;
+  }
+
+  public isFlashlightOn(): boolean {
+    return this.cicadaHunt.isFlashlightOn();
+  }
+
+  public setFlashlightOn(on: boolean): void {
+    this.cicadaHunt.setFlashlightOn(on);
   }
 
   public bindAudio(audio: AmbientAudioController): void {
@@ -410,6 +444,9 @@ export class PlayerController {
       this.audioRef?.playSplash();
       return 'boarded';
     }
+
+    // 先呼唤 11 截游龙竹筏从南岸码头西侧 ~34m 处缓缓驶来
+    this.boats.summonRaftApproachPier();
 
     // 站立在南岸游船码头北沿等候 11 截游龙竹筏驶过
     this.position.set(78, 0.96, 44.5);
@@ -654,8 +691,17 @@ export class PlayerController {
       return;
     }
 
-    // 陆地/游泳状态优先级：共享单车(陆地) -> 游龙 -> 划船 -> 钓鱼
+    // 陆地/游泳状态优先级：捉金蝉 -> 共享单车(陆地) -> 游龙 -> 划船 -> 钓鱼
     if (this.activity === 'run') {
+      const catchable = this.cicadaHunt.getNearestCatchable(this.position, this.yaw);
+      if (catchable && (catchable.illuminated || catchable.distance <= 3.8)) {
+        const res = this.cicadaHunt.catchCicada(catchable.id, this.audioRef);
+        if (res) {
+          this.celebrateTimer = 1.25;
+          this.cicadaCatchHandler?.(res);
+          return;
+        }
+      }
       const nearBike = this.bicycles.findNearestBike(this.position, 5.2);
       if (nearBike) {
         this.mountBikeByIndex(nearBike.index);
@@ -663,7 +709,7 @@ export class PlayerController {
       }
     }
 
-    if (this.boats.getNearestRaftSegmentDistance(this.position.x, this.position.z) < 22.0) {
+    if (this.boats.getNearestRaftSegmentDistance(this.position.x, this.position.z) < 24.0) {
       this.activity = 'ride_dragon';
       this.onBridge = false;
       this.moveTarget = null;
@@ -954,6 +1000,16 @@ export class PlayerController {
     if (this.activity !== 'ferry') {
       this.ferryGroup.position.y = WATER_LEVEL + 0.06 + Math.sin(elapsed * 1.9) * 0.04;
     }
+
+    // 更新夏夜手电筒与树干金蝉（知了）检测
+    this.cicadaHunt.update(
+      dt,
+      elapsed,
+      this.position,
+      this.yaw,
+      this.playMode && this.activity === 'run' && !this.dronePiloting,
+      this.audioRef
+    );
 
     // 非游玩/或无人机接管时，主角保持当前站立/持遥控器姿态
     if (!this.playMode || this.dronePiloting) {
@@ -1383,13 +1439,31 @@ export class PlayerController {
     } else if (this.activity === 'row' || this.activity === 'ferry' || this.activity === 'ride_dragon') {
       actions.push({ id: 'disembark', keyHint: 'F', label: getShoreSignedDistance(px, pz) > -9.0 ? '靠岸下船' : '跳入湖中' });
     } else {
+      if (this.activity === 'run') {
+        const catchable = this.cicadaHunt.getNearestCatchable(this.position, this.yaw);
+        if (catchable && (catchable.illuminated || catchable.distance <= 3.8)) {
+          actions.push({
+            id: 'catch_cicada',
+            keyHint: 'F',
+            label: catchable.illuminated
+              ? `🔦 照到了！捉住【${catchable.tier.name}】`
+              : `🪲 发现【${catchable.tier.name}】，按 F 捉住`,
+            highlight: true,
+          });
+        }
+      }
       if (nearBike) {
         actions.push({ id: 'mount_bike', keyHint: 'F', label: '骑上共享单车兜风', highlight: true });
       }
-      if (this.boats.getNearestRaftSegmentDistance(px, pz) < 22.0) {
+      const raftDist = this.boats.getNearestRaftSegmentDistance(px, pz);
+      if (raftDist < 24.0) {
         actions.push({ id: 'board_dragon', keyHint: 'F', label: '登上 11 截游龙竹筏', highlight: true });
       } else if (nearDock === 'south') {
-        actions.push({ id: 'wait_dragon', keyHint: '候船', label: '游龙竹筏巡游中，驶近按 F 上船' });
+        actions.push({
+          id: 'wait_dragon',
+          keyHint: '候船',
+          label: `游龙竹筏正驶来（距码头 ${Math.round(raftDist)}m），靠近按 F 上船`,
+        });
       }
       if (Math.hypot(px - this.rowboatPos.x, pz - this.rowboatPos.z) < 12.5) {
         const boatLabel = this.boatKind === 'duck' ? '上船开小黄鸭' : '上船开白天鹅';
@@ -1419,6 +1493,8 @@ export class PlayerController {
       fishPhase: this.fishPhase,
       lastCatch: this.lastCatch,
       totalFishCaught: this.totalFishCaught,
+      cicadaCount: this.cicadaHunt.getTotalCaught(),
+      flashlightOn: this.cicadaHunt.isFlashlightOn(),
       fireworkStyle: this.fireworkStyle,
       boatKind: this.boatKind,
       showActive: this.fireworks.isShowActive(),

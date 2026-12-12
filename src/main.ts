@@ -149,6 +149,7 @@ function bootstrap(): void {
       bikeMode: playMode && longhuScene.player.isRidingBike(),
       boatMode: playMode && longhuScene.player.isDrivingBoat(),
       ridingDragon: playMode && longhuScene.player.isRidingDragon(),
+      flashlightOn: playMode && longhuScene.player.isFlashlightOn(),
       activeBoatKind: longhuScene.player.getBoatKind(),
       playMode,
       cinemaEnabled: director.isAutoCinema(),
@@ -273,6 +274,46 @@ function bootstrap(): void {
     longhuScene.feeding.throwFood(origin, yaw, ambientAudio);
   }
   longhuScene.player.setFeedHandler(feedFishAndBirds);
+
+  function toggleFlashlightHunt(forceOn?: boolean): void {
+    if (droneMode) setDroneMode(false);
+    const next = typeof forceOn === 'boolean' ? forceOn : !longhuScene.player.isFlashlightOn();
+    if (next) {
+      activeSection = 'play';
+      if (!playMode) {
+        playMode = true;
+        director.setPlayMode(true);
+        longhuScene.player.setPlayMode(true);
+        snapThirdPersonCamera(14, 5.4);
+      }
+      if (longhuScene.player.isRidingBike()) longhuScene.player.dismountBike();
+      if (longhuScene.player.isDrivingBoat()) longhuScene.player.toggleBoatFromToolbar();
+      if (longhuScene.player.isRidingDragon()) longhuScene.player.goWaitOrBoardDragonRaft();
+
+      if (currentHours >= 6 && currentHours < 18.5) {
+        currentHours = 21.5;
+        timePlaying = false;
+        const st = seasonSystem.snap('summer');
+        todSystem.setSeason(st);
+        rainSystem.setWinterFactor(st.weights.winter);
+        todSystem.update(currentHours, true);
+        rightDock.sync({ hours: currentHours, timePlaying: false, seasonValue: st.value });
+      }
+      longhuScene.player.setFlashlightOn(true);
+      playHud.showNotice('🔦 夏夜手电已开启！照向湖边树干寻找金蝉（知了猴），按 [F] 捉住！');
+    } else {
+      longhuScene.player.setFlashlightOn(false);
+      if (playMode) playHud.showNotice('🔦 已收起手电筒');
+    }
+    syncAllDockModes();
+    playHud.sync(longhuScene.player.getSnapshot());
+  }
+
+  longhuScene.player.setFlashlightToggleHandler(() => toggleFlashlightHunt());
+  longhuScene.player.setCicadaCatchHandler((res) => {
+    playHud.showNotice(`🪲 【${res.tier.rarity}】捉到一只 ${res.tier.name}！（累计 ${res.totalCaught} 只）`);
+    playHud.sync(longhuScene.player.getSnapshot());
+  });
 
   function frameLanternById(id: string, immediate = false): void {
     if (droneMode) setDroneMode(false);
@@ -466,9 +507,11 @@ function bootstrap(): void {
   });
 
   const playHud = new PlayHud(appEl, {
-    onExecuteAction(id) {
+      onExecuteAction(id) {
       if (id === 'wait_dragon') {
-        playHud.showNotice('🐉 11 截游龙竹筏正在湖面巡游，驶近南岸码头时按 [F] 即可登船！');
+        const d = Math.round(longhuScene.player.getSnapshot().actions.find((a) => a.id === 'wait_dragon') ? 0 : 0);
+        void d;
+        playHud.showNotice('🐉 11 截游龙竹筏正朝南岸码头驶来，靠近时按 [F] 即可登船！');
         return;
       }
       if (id === 'ferry') longhuScene.player.triggerFerry();
@@ -572,6 +615,7 @@ function bootstrap(): void {
       bikeMode: false,
       boatMode: false,
       ridingDragon: false,
+      flashlightOn: false,
       activeBoatKind: longhuScene.player.getBoatKind(),
       playMode,
       hours: currentHours,
@@ -619,7 +663,7 @@ function bootstrap(): void {
         if (res === 'boarded') {
           playHud.showNotice('🐉 已登上 11 截游龙竹筏，欣赏龙湖风光！（按 F 下船）');
         } else if (res === 'waiting') {
-          playHud.showNotice('🐉 已抵达南岸码头候船，游龙竹筏驶近码头时按 [F] 即可登船！');
+          playHud.showNotice('🐉 已抵达南岸码头，11 截游龙竹筏正从西侧驶来（几秒后靠近按 [F] 上船）');
         } else {
           playHud.showNotice('⚓ 已离开游龙竹筏');
         }
@@ -632,6 +676,9 @@ function bootstrap(): void {
         if (playMode) {
           playHud.showNotice('🍞 已撒出鱼食，浅水鱼群与水鸟正在聚拢！');
         }
+      },
+      onToggleFlashlight() {
+        toggleFlashlightHunt();
       },
       onTimeChange(hours) {
         currentHours = hours;
@@ -723,6 +770,9 @@ function bootstrap(): void {
     }
     if (params.get('feed') === '1') {
       feedFishAndBirds();
+    }
+    if (params.get('cicada') === '1') {
+      toggleFlashlightHunt(true);
     }
   } else if (params.get('mode') === 'drone') {
     setDroneMode(true);
