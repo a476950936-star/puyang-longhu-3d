@@ -24,6 +24,7 @@ export interface RightDockCallbacks {
   onToggleDroneMode: () => void;
   onToggleBikeMode: () => void;
   onSelectBoatKind: (kind: DrivableBoatKind) => void;
+  onWaitOrBoardDragon: () => void;
   onOpenLanternModal: () => void;
   onFeedFishBirds: () => void;
   onTimeChange: (hours: number) => void;
@@ -46,6 +47,7 @@ export interface RightDockState {
   droneMode: boolean;
   bikeMode: boolean;
   boatMode: boolean;
+  ridingDragon: boolean;
   activeBoatKind: DrivableBoatKind;
   playMode: boolean;
   hours: number;
@@ -91,6 +93,7 @@ export class RightControlDock {
   private readonly walkBtn: HTMLButtonElement;
   private readonly droneBtn: HTMLButtonElement;
   private readonly bikeBtn: HTMLButtonElement;
+  private readonly dragonRideBtn: HTMLButtonElement;
   private readonly boatKindButtons = new Map<DrivableBoatKind, HTMLButtonElement>();
 
   private readonly mobileRailOverviewBtn: HTMLButtonElement;
@@ -252,14 +255,13 @@ export class RightControlDock {
 
     const boatTitle = document.createElement('div');
     boatTitle.className = 'dock-sub-title';
-    boatTitle.textContent = '游船驾驶';
+    boatTitle.textContent = '游船体验';
 
     const boatList = document.createElement('div');
     boatList.className = 'dock-boat-col';
     const boatSpecs: Array<{ kind: DrivableBoatKind; text: string }> = [
       { kind: 'duck', text: '🦆 开小黄鸭船' },
       { kind: 'swan', text: '🦢 开白天鹅船' },
-      { kind: 'dragon_raft', text: '🐉 开游龙竹筏' },
     ];
     for (const bs of boatSpecs) {
       const btn = document.createElement('button');
@@ -270,6 +272,14 @@ export class RightControlDock {
       this.boatKindButtons.set(bs.kind, btn);
       boatList.appendChild(btn);
     }
+
+    this.dragonRideBtn = document.createElement('button');
+    this.dragonRideBtn.type = 'button';
+    this.dragonRideBtn.className = 'pill-btn dock-sub-btn boat-btn';
+    this.dragonRideBtn.textContent = '🐉 码头乘游龙';
+    this.dragonRideBtn.title = '前往南岸码头等候或直接登上 11 截游龙竹筏游湖';
+    this.dragonRideBtn.addEventListener('click', () => callbacks.onWaitOrBoardDragon());
+    boatList.appendChild(this.dragonRideBtn);
 
     const lakeRow = document.createElement('div');
     lakeRow.className = 'dock-modes-row-2';
@@ -481,13 +491,14 @@ export class RightControlDock {
     const boatTitles: Record<DrivableBoatKind, string> = {
       duck: '🦆 开小黄鸭船',
       swan: '🦢 开白天鹅船',
-      dragon_raft: '🐉 开游龙竹筏',
     };
     this.boatKindButtons.forEach((btn, kind) => {
       const isDrivingThis = s.boatMode && s.activeBoatKind === kind;
       btn.classList.toggle('active', isDrivingThis);
       btn.textContent = isDrivingThis ? '⚓ 靠岸下船' : boatTitles[kind];
     });
+    this.dragonRideBtn.classList.toggle('active', s.ridingDragon);
+    this.dragonRideBtn.textContent = s.ridingDragon ? '⚓ 离开游龙竹筏' : '🐉 码头乘游龙';
 
     if (typeof state.hours === 'number') {
       const formatted = formatHours(state.hours);

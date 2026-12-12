@@ -1,5 +1,12 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import {
+  BIKE_BB_POS,
+  BIKE_CRANK_RADIUS,
+  BIKE_GRIP_IN_STEER,
+  BIKE_HEAD_POS,
+  BIKE_SADDLE_POS,
+} from './bicycles';
 import { toonMat } from './toon';
 
 export type HeroAnimState =
@@ -353,29 +360,95 @@ export class HeroCharacter {
     }
 
     if (state === 'bike') {
-      // 骑共享单车：身体前倾、双手扶把、双腿随踏板真实蹬踏
-      const leanBodyX = 0.24;
-      this.bodyPivot.rotation.set(leanBodyX, 0, 0);
-      this.bodyPivot.position.set(0, -0.08, -0.05);
-      this.headPivot.rotation.set(-0.18, steerAngle * 0.45, 0);
+      // 共享单车 2-Bone 精确解析 IK：臀部紧贴鞍座、双手紧握车把、双脚紧踩脚踏
+      const leanX = 0.26 + bikeSpeedRatio * 0.08;
+      const swayZ = Math.sin(pedalAngle) * 0.025 * bikeSpeedRatio;
+      const saddleBob = Math.abs(Math.sin(pedalAngle)) * 0.012 * bikeSpeedRatio;
+      const sinLean = Math.sin(leanX);
+      const cosLean = Math.cos(leanX);
 
-      this.armL.rotation.set(-0.98, 0, 0.14);
-      this.armR.rotation.set(-0.98, 0, -0.14);
-      this.forearmL.rotation.set(-0.22 - steerAngle * 0.2, 0, 0);
-      this.forearmR.rotation.set(-0.22 + steerAngle * 0.2, 0, 0);
+      // 将骨骼髋部中心 (0, 0.70, 0) 精确锚定在车座顶面 (0, saddleY + 0.02, saddleZ + 0.02)
+      const seatTopY = BIKE_SADDLE_POS.y + 0.02 + saddleBob;
+      const seatTopZ = BIKE_SADDLE_POS.z + 0.02;
+      const bodyPosY = seatTopY - 0.70 * cosLean;
+      const bodyPosZ = seatTopZ - 0.70 * sinLean;
 
-      // 曲柄角度映射到大腿抬升与小腿屈伸
-      const pL = pedalAngle;
-      const pR = pedalAngle + Math.PI;
-      const liftL = Math.sin(pL) * 0.44 - 0.58;
-      const liftR = Math.sin(pR) * 0.44 - 0.58;
-      const kneeL = 0.85 + Math.cos(pL) * 0.42;
-      const kneeR = 0.85 + Math.cos(pR) * 0.42;
+      this.bodyPivot.rotation.set(leanX, 0, swayZ);
+      this.bodyPivot.position.set(0, bodyPosY, bodyPosZ);
+      this.headPivot.rotation.set(-leanX * 0.78, steerAngle * 0.48, 0);
 
-      this.legL.rotation.set(liftL - bikeSpeedRatio * 0.04, 0, 0);
-      this.legR.rotation.set(liftR - bikeSpeedRatio * 0.04, 0, 0);
-      this.shinL.rotation.set(Math.max(0.2, kneeL), 0, 0);
-      this.shinR.rotation.set(Math.max(0.2, kneeR), 0, 0);
+      // 1. 双腿 2-Bone IK（L1=0.34 大腿, L2=0.36 小腿到脚底）
+      const L1 = 0.34;
+      const L2 = 0.36;
+      const solveLeg = (leg: THREE.Group, shin: THREE.Group, side: -1 | 1, theta: number) => {
+        // crankGroup.rotation.x = pedalAngle，局部 (-0.135/+0.135) 随转动
+        const pedalY = BIKE_BB_POS.y + side * BIKE_CRANK_RADIUS * Math.cos(theta);
+        const pedalZ = BIKE_BB_POS.z + side * BIKE_CRANK_RADIUS * Math.sin(theta);
+
+        // 从鞍座上髋关节指向脚踏的向量（车体坐标系 -> 旋转 -leanX 转换至 bodyPivot 局部坐标）
+        const wy = pedalY - seatTopY;
+        const wz = pedalZ - seatTopZ;
+        const localY = wy * cosLean + wz * sinLean;
+        const localZ = -wy * sinLean + wz * cosLean;
+
+        const fwd = localZ;
+        const down = -localY;
+        const d = THREE.MathUtils.clamp(Math.hypot(fwd, down), Math.abs(L1 - L2) + 0.02, L1 + L2 - 0.012);
+        const baseAng = Math.atan2(fwd, down);
+        const cosHip = THREE.MathUtils.clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1);
+        const cosKnee = THREE.MathUtils.clamp((L1 * L1 + L2 * L2 - d * d) / (2 * L1 * L2), -1, 1);
+        const hipBend = Math.acos(cosHip);
+        const kneeFlex = Math.PI - Math.acos(cosKnee);
+
+        leg.rotation.set(-(baseAng + hipBend), 0, side * 0.04);
+        shin.rotation.set(kneeFlex, 0, 0);
+      };
+      solveLeg(this.legL, this.shinL, -1, pedalAngle);
+      solveLeg(this.legR, this.shinR, 1, pedalAngle);
+
+      // 2. 双臂 2-Bone IK（A1=0.27 上臂, A2=0.27 前臂+手掌，严格锁死在旋转中的车把握把点）
+      const A1 = 0.27;
+      const A2 = 0.27;
+      const cosSteer = Math.cos(steerAngle);
+      const sinSteer = Math.sin(steerAngle);
+      const solveArm = (arm: THREE.Group, forearm: THREE.Group, side: -1 | 1) => {
+        const localGx = side * BIKE_GRIP_IN_STEER.x;
+        const localGy = BIKE_GRIP_IN_STEER.y;
+        const localGz = BIKE_GRIP_IN_STEER.z;
+        const gx = BIKE_HEAD_POS.x + localGx * cosSteer + localGz * sinSteer;
+        const gy = BIKE_HEAD_POS.y + localGy;
+        const gz = BIKE_HEAD_POS.z - localGx * sinSteer + localGz * cosSteer;
+
+        // 车体坐标系中的肩关节世界位置
+        const sx = side * 0.32;
+        const sy = bodyPosY + 1.37 * cosLean - 0.01 * sinLean;
+        const sz = bodyPosZ + 1.37 * sinLean + 0.01 * cosLean;
+
+        const wdx = gx - sx;
+        const wdy = gy - sy;
+        const wdz = gz - sz;
+
+        // 转换到 bodyPivot 局部坐标系
+        const dx = wdx;
+        const dy = wdy * cosLean + wdz * sinLean;
+        const dz = -wdy * sinLean + wdz * cosLean;
+
+        const fwd = dz;
+        const down = -dy;
+        const dPlane = Math.hypot(fwd, down);
+        const d = THREE.MathUtils.clamp(Math.hypot(dx, dy, dz), Math.abs(A1 - A2) + 0.02, A1 + A2 - 0.012);
+        const baseAng = Math.atan2(fwd, down);
+        const cosArm = THREE.MathUtils.clamp((A1 * A1 + d * d - A2 * A2) / (2 * A1 * d), -1, 1);
+        const cosElb = THREE.MathUtils.clamp((A1 * A1 + A2 * A2 - d * d) / (2 * A1 * A2), -1, 1);
+        const armBend = Math.acos(cosArm);
+        const elbowFlex = Math.PI - Math.acos(cosElb);
+        const inwardZ = Math.atan2(dx, Math.max(0.24, dPlane));
+
+        arm.rotation.set(-(baseAng - armBend), 0, inwardZ);
+        forearm.rotation.set(-elbowFlex, 0, 0);
+      };
+      solveArm(this.armL, this.forearmL, -1);
+      solveArm(this.armR, this.forearmR, 1);
       return;
     }
 

@@ -200,73 +200,6 @@ export function createBoatMesh(canopyColor: string, cabinLightMat: THREE.MeshSta
   return boat;
 }
 
-/** 单人可驾驶灵动游龙小竹筏（精致金龙头 + 龙珠 + 双层竹排 + 暖橙彩伞，朝 +Z 前进） */
-export function createDrivableDragonRaftMesh(cabinLightMat: THREE.MeshStandardMaterial): THREE.Group {
-  const g = new THREE.Group();
-  const bambooMat = toonMat({ color: '#c4984c', rim: 0.72, roofMask: false });
-  const goldMat = toonMat({ color: '#f2b238', roughness: 0.34, metalness: 0.45, envMapIntensity: 1.05, rim: 0.9, roofMask: false });
-  const redMat = toonMat({ color: '#df422c', rim: 0.85, roofMask: false });
-  const umbrellaMat = toonMat({ color: '#f28c2c', emissive: '#ff9632', emissiveIntensity: 0.15, rim: 0.85, roofMask: false });
-
-  for (let i = -3; i <= 3; i++) {
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 4.4, 8), bambooMat);
-    pole.rotation.x = Math.PI * 0.5;
-    pole.position.set(i * 0.25, 0.12, 0);
-    pole.castShadow = true;
-    g.add(pole);
-  }
-  const deck = new THREE.Mesh(new RoundedBoxGeometry(1.75, 0.12, 3.7, 1, 0.04), bambooMat);
-  deck.position.set(0, 0.22, -0.1);
-  g.add(deck);
-
-  // 船首金色龙颈 + 龙头 + 明珠 (+Z)
-  const neckCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0.28, 1.3),
-    new THREE.Vector3(0, 0.92, 1.88),
-    new THREE.Vector3(0, 1.68, 2.25),
-    new THREE.Vector3(0, 2.02, 2.68),
-  ]);
-  const neck = new THREE.Mesh(new THREE.TubeGeometry(neckCurve, 12, 0.28, 8, false), goldMat);
-  neck.castShadow = true;
-  g.add(neck);
-
-  const head = new THREE.Mesh(new RoundedBoxGeometry(0.76, 0.62, 0.96, 2, 0.18), goldMat);
-  head.position.set(0, 2.06, 2.95);
-  head.castShadow = true;
-  const jaw = new THREE.Mesh(new RoundedBoxGeometry(0.56, 0.22, 0.68, 2, 0.08), redMat);
-  jaw.position.set(0, 1.72, 3.25);
-  jaw.rotation.x = 0.2;
-  const pearl = new THREE.Mesh(new THREE.SphereGeometry(0.20, 10, 10), cabinLightMat);
-  pearl.position.set(0, 2.02, 3.65);
-  g.add(head, jaw, pearl);
-
-  for (const sx of [-0.22, 0.22]) {
-    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.42, 6), goldMat);
-    horn.rotation.x = -0.5;
-    horn.position.set(sx, 2.48, 2.75);
-    g.add(horn);
-  }
-
-  // 尾部彩伞 + 座舱暖灯
-  const poleH = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 1.75, 8), bambooMat);
-  poleH.position.set(0, 1.05, -0.85);
-  const canopy = new THREE.Mesh(new THREE.ConeGeometry(1.18, 0.44, 8), umbrellaMat);
-  canopy.position.set(0, 1.98, -0.85);
-  canopy.castShadow = true;
-  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), cabinLightMat);
-  bulb.position.set(0, 1.66, -0.85);
-  const seat = new THREE.Mesh(new RoundedBoxGeometry(1.06, 0.22, 0.95, 2, 0.06), cabinLightMat);
-  seat.position.set(0, 0.36, -0.15);
-  const sternTail = new THREE.Mesh(new THREE.ConeGeometry(0.58, 0.95, 4), goldMat);
-  sternTail.rotation.x = -Math.PI * 0.38;
-  sternTail.scale.set(0.35, 1, 1.1);
-  sternTail.position.set(0, 0.82, -2.35);
-  g.add(poleH, canopy, bulb, seat, sternTail);
-
-  g.traverse((o) => o.layers.set(1));
-  return g;
-}
-
 /** 游龙龙头前端简化兜底（仅当 Blender GLB 加载前/失败时显示，短竹排无护栏） */
 function createDragonHeadFallback(
   goldMat: THREE.Material,
@@ -380,6 +313,7 @@ export interface BoatsAndDragonHandle {
   boatCount: number;
   getDragonRaftCameraPose: (outPos: THREE.Vector3, outTarget: THREE.Vector3) => void;
   getDragonRaftRiderPose: (outPos: THREE.Vector3) => number;
+  getNearestRaftSegmentDistance: (x: number, z: number) => number;
   update: (elapsed: number, nightFactor: number, sunsetFactor: number) => void;
 }
 
@@ -607,6 +541,15 @@ export function createZeldaBoatsAndDragonRaft(): BoatsAndDragonHandle {
       const seg = raftSegments[2];
       outPos.set(seg.position.x, seg.position.y + 0.32, seg.position.z);
       return seg.rotation.y;
+    },
+    getNearestRaftSegmentDistance(x: number, z: number): number {
+      let minD = 9999;
+      for (let i = 1; i <= 8 && i < raftWorldPositions.length; i++) {
+        const rp = raftWorldPositions[i];
+        const d = Math.hypot(x - rp.x, z - rp.z);
+        if (d < minD) minD = d;
+      }
+      return minD;
     },
     update,
   };

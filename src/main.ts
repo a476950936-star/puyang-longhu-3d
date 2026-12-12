@@ -148,6 +148,7 @@ function bootstrap(): void {
       droneMode,
       bikeMode: playMode && longhuScene.player.isRidingBike(),
       boatMode: playMode && longhuScene.player.isDrivingBoat(),
+      ridingDragon: playMode && longhuScene.player.isRidingDragon(),
       activeBoatKind: longhuScene.player.getBoatKind(),
       playMode,
       cinemaEnabled: director.isAutoCinema(),
@@ -179,6 +180,9 @@ function bootstrap(): void {
     }
     if (longhuScene.player.isDrivingBoat()) {
       longhuScene.player.toggleBoatFromToolbar();
+    }
+    if (longhuScene.player.isRidingDragon()) {
+      longhuScene.player.goWaitOrBoardDragonRaft();
     }
     activeSection = 'play';
     snapThirdPersonCamera();
@@ -463,6 +467,10 @@ function bootstrap(): void {
 
   const playHud = new PlayHud(appEl, {
     onExecuteAction(id) {
+      if (id === 'wait_dragon') {
+        playHud.showNotice('🐉 11 截游龙竹筏正在湖面巡游，驶近南岸码头时按 [F] 即可登船！');
+        return;
+      }
       if (id === 'ferry') longhuScene.player.triggerFerry();
       else longhuScene.player.triggerPrimaryAction();
       syncAllDockModes();
@@ -563,6 +571,7 @@ function bootstrap(): void {
       droneMode,
       bikeMode: false,
       boatMode: false,
+      ridingDragon: false,
       activeBoatKind: longhuScene.player.getBoatKind(),
       playMode,
       hours: currentHours,
@@ -594,6 +603,26 @@ function bootstrap(): void {
       },
       onSelectBoatKind(kind) {
         toggleBoatMode(kind);
+      },
+      onWaitOrBoardDragon() {
+        if (droneMode) setDroneMode(false);
+        activeSection = 'play';
+        if (!playMode) {
+          playMode = true;
+          director.setPlayMode(true);
+          longhuScene.player.setPlayMode(true);
+        }
+        const res = longhuScene.player.goWaitOrBoardDragonRaft();
+        snapThirdPersonCamera(15, 6.0);
+        syncAllDockModes();
+        playHud.sync(longhuScene.player.getSnapshot());
+        if (res === 'boarded') {
+          playHud.showNotice('🐉 已登上 11 截游龙竹筏，欣赏龙湖风光！（按 F 下船）');
+        } else if (res === 'waiting') {
+          playHud.showNotice('🐉 已抵达南岸码头候船，游龙竹筏驶近码头时按 [F] 即可登船！');
+        } else {
+          playHud.showNotice('⚓ 已离开游龙竹筏');
+        }
       },
       onOpenLanternModal() {
         lanternModal.open();
@@ -679,8 +708,7 @@ function bootstrap(): void {
     const actParam = params.get('act');
     if (actParam === 'boat') {
       const boatKindParam = params.get('boat');
-      const bk: DrivableBoatKind =
-        boatKindParam === 'swan' || boatKindParam === 'dragon_raft' ? boatKindParam : 'duck';
+      const bk: DrivableBoatKind = boatKindParam === 'swan' ? 'swan' : 'duck';
       toggleBoatMode(bk);
     } else {
       const act = actParam === 'swim' || actParam === 'bike' || actParam === 'run' ? actParam : 'run';

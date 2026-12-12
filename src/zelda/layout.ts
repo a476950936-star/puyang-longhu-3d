@@ -497,15 +497,17 @@ export const BOAT_ROUTES_POINTS: THREE.Vector3[][] = [
 export const DRAGON_RAFT_ROUTE_POINTS: THREE.Vector3[] = [
   new THREE.Vector3(-112, 0.08, -2),
   new THREE.Vector3(-70, 0.08, 0),
-  new THREE.Vector3(-18, 0.08, -5),
-  new THREE.Vector3(32, 0.08, 0),
-  new THREE.Vector3(96, 0.08, 7),
-  new THREE.Vector3(156, 0.08, 8),
+  new THREE.Vector3(-18, 0.08, -2),
+  new THREE.Vector3(32, 0.08, 4),
+  new THREE.Vector3(56, 0.08, 22),
+  new THREE.Vector3(78, 0.08, 30),
+  new THREE.Vector3(106, 0.08, 24),
+  new THREE.Vector3(156, 0.08, 10),
   new THREE.Vector3(204, 0.08, 0),
   new THREE.Vector3(206, 0.08, -14),
   new THREE.Vector3(145, 0.08, -12),
-  new THREE.Vector3(32, 0.08, -5),
-  new THREE.Vector3(-70, 0.08, -3),
+  new THREE.Vector3(32, 0.08, -6),
+  new THREE.Vector3(-70, 0.08, -4),
   new THREE.Vector3(-112, 0.08, -11),
 ];
 

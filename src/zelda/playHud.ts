@@ -14,14 +14,7 @@ const ACTIVITY_LABELS: Record<PlayerActivity, string> = {
 const BOAT_LABELS: Record<DrivableBoatKind, string> = {
   duck: '驾驶小黄鸭船',
   swan: '驾驶白天鹅船',
-  dragon_raft: '驾驶游龙竹筏',
 };
-
-const BOAT_KINDS: Array<{ kind: DrivableBoatKind; label: string }> = [
-  { kind: 'duck', label: '🦆 小黄鸭' },
-  { kind: 'swan', label: '🦢 白天鹅' },
-  { kind: 'dragon_raft', label: '🐉 游龙竹筏' },
-];
 
 const FIREWORK_STYLES: FireworkStyle[] = ['willow', 'heart', 'peony', 'dragon'];
 

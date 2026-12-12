@@ -20,7 +20,6 @@ import { HeroCharacter, type HeroAnimState } from './heroModel';
 import { SharedBicycleSystem } from './bicycles';
 import type { FireworkStyle, FireworkSystem } from './fireworks';
 import {
-  createDrivableDragonRaftMesh,
   createWhiteSwanBoatMesh,
   createYellowDuckBoatMesh,
   type BoatsAndDragonHandle,
@@ -29,7 +28,7 @@ import type { AmbientAudioController } from '../core/ambientAudio';
 
 export type PlayerActivity = 'run' | 'swim' | 'bike' | 'row' | 'ferry' | 'ride_dragon' | 'fish';
 export type FishPhase = 'idle' | 'waiting' | 'bite' | 'caught';
-export type DrivableBoatKind = 'duck' | 'swan' | 'dragon_raft';
+export type DrivableBoatKind = 'duck' | 'swan';
 
 export interface FishCatchItem {
   name: string;
@@ -38,7 +37,7 @@ export interface FishCatchItem {
 }
 
 export interface PlayerContextAction {
-  id: 'fish' | 'board_rowboat' | 'disembark' | 'ferry' | 'board_dragon' | 'pull_fish' | 'mount_bike' | 'dismount_bike';
+  id: 'fish' | 'board_rowboat' | 'disembark' | 'ferry' | 'board_dragon' | 'wait_dragon' | 'pull_fish' | 'mount_bike' | 'dismount_bike';
   keyHint: string;
   label: string;
   highlight?: boolean;
@@ -143,17 +142,17 @@ export class PlayerController {
   private bikeSpeed = 0;
   private bikeSteer = 0;
   private bikeLean = 0;
+  private bikePitch = 0;
   private pedalAngle = 0;
 
   // 自动点击寻路目标
   private moveTarget: THREE.Vector3 | null = null;
 
-  // 可驾驶趣味游船状态（小黄鸭 / 白天鹅 / 游龙小竹筏）
+  // 可驾驶趣味游船状态（小黄鸭 / 白天鹅，11 截游龙竹筏改为码头候船登乘）
   private boatKind: DrivableBoatKind = 'duck';
   private readonly rowboatCabinMat: THREE.MeshStandardMaterial;
   private readonly duckBoatMesh: THREE.Group;
   private readonly swanBoatMesh: THREE.Group;
-  private readonly dragonRaftMesh: THREE.Group;
   private readonly rowboatPos = new THREE.Vector3(94, 0.08, 41);
   private rowboatYaw = -0.35;
   private rowboatSpeed = 0;
@@ -233,7 +232,7 @@ export class PlayerController {
     this.fishingLine.visible = false;
     this.group.add(this.fishingLine);
 
-    // --- 2. 玩家可驾驶趣味游船（小黄鸭 / 白天鹅 / 游龙竹筏三款切换）---
+    // --- 2. 玩家可驾驶趣味游船（小黄鸭 / 白天鹅双款切换）---
     this.rowboatCabinMat = toonMat({
       color: '#ffe8b8',
       emissive: '#ffbf58',
@@ -244,8 +243,7 @@ export class PlayerController {
     });
     this.duckBoatMesh = createYellowDuckBoatMesh(this.rowboatCabinMat);
     this.swanBoatMesh = createWhiteSwanBoatMesh(this.rowboatCabinMat);
-    this.dragonRaftMesh = createDrivableDragonRaftMesh(this.rowboatCabinMat);
-    this.rowboatGroup.add(this.duckBoatMesh, this.swanBoatMesh, this.dragonRaftMesh);
+    this.rowboatGroup.add(this.duckBoatMesh, this.swanBoatMesh);
     this.syncBoatVariantVisibility();
     this.rowboatGroup.position.copy(this.rowboatPos);
     this.rowboatGroup.rotation.y = this.rowboatYaw;
@@ -324,7 +322,6 @@ export class PlayerController {
   private syncBoatVariantVisibility(): void {
     this.duckBoatMesh.visible = this.boatKind === 'duck';
     this.swanBoatMesh.visible = this.boatKind === 'swan';
-    this.dragonRaftMesh.visible = this.boatKind === 'dragon_raft';
   }
 
   public setFeedHandler(handler: () => void): void {
@@ -345,6 +342,10 @@ export class PlayerController {
 
   public isDrivingBoat(): boolean {
     return this.activity === 'row';
+  }
+
+  public isRidingDragon(): boolean {
+    return this.activity === 'ride_dragon';
   }
 
   public getBoatKind(): DrivableBoatKind {
@@ -381,11 +382,49 @@ export class PlayerController {
     this.moveTarget = null;
     this.rowboatSpeed = 0;
     this.rowboatTurnLean = 0;
-    const seatY = this.boatKind === 'dragon_raft' ? WATER_LEVEL + 0.42 : WATER_LEVEL + 0.86;
-    this.position.set(this.rowboatPos.x, seatY, this.rowboatPos.z);
+    this.position.set(this.rowboatPos.x, WATER_LEVEL + 0.86, this.rowboatPos.z);
     this.yaw = this.rowboatYaw;
     this.audioRef?.playRowStroke();
     return true;
+  }
+
+  /** 前往南岸码头候船，若 11 截游龙竹筏就在附近则直接登船 */
+  public goWaitOrBoardDragonRaft(): 'boarded' | 'waiting' | 'disembarked' {
+    if (this.activity === 'ride_dragon') {
+      this.disembarkBoat();
+      return 'disembarked';
+    }
+    if (this.activity === 'bike') {
+      this.dismountBike();
+    }
+    if (this.activity === 'row' || this.activity === 'ferry') {
+      this.disembarkBoat();
+    }
+    this.stopFishing();
+    this.moveTarget = null;
+    this.onBridge = false;
+    this.velocityY = 0;
+
+    if (this.boats.getNearestRaftSegmentDistance(this.position.x, this.position.z) < 24.0) {
+      this.activity = 'ride_dragon';
+      this.audioRef?.playSplash();
+      return 'boarded';
+    }
+
+    // 站立在南岸游船码头北沿等候 11 截游龙竹筏驶过
+    this.position.set(78, 0.96, 44.5);
+    this.yaw = Math.PI;
+    this.activity = 'run';
+    this.grounded = true;
+    this.heroGroup.position.copy(this.position);
+    this.heroGroup.rotation.set(0, this.yaw, 0);
+
+    if (this.boats.getNearestRaftSegmentDistance(this.position.x, this.position.z) < 24.0) {
+      this.activity = 'ride_dragon';
+      this.audioRef?.playSplash();
+      return 'boarded';
+    }
+    return 'waiting';
   }
 
   public setDronePiloting(active: boolean, droneWorldPos?: THREE.Vector3): void {
@@ -624,9 +663,7 @@ export class PlayerController {
       }
     }
 
-    const dragonPos = new THREE.Vector3();
-    this.boats.getDragonRaftRiderPose(dragonPos);
-    if (Math.hypot(this.position.x - dragonPos.x, this.position.z - dragonPos.z) < 14.5) {
+    if (this.boats.getNearestRaftSegmentDistance(this.position.x, this.position.z) < 22.0) {
       this.activity = 'ride_dragon';
       this.onBridge = false;
       this.moveTarget = null;
@@ -757,9 +794,19 @@ export class PlayerController {
     }
 
     if (this.activity === 'ride_dragon') {
-      this.position.set(this.position.x, WATER_LEVEL - 0.58, this.position.z + 2.6);
-      this.activity = 'swim';
-      this.audioRef?.playSplash();
+      if (Math.hypot(this.position.x - SOUTH_DOCK_DROP.x, this.position.z - SOUTH_DOCK_DROP.z) < 28) {
+        this.position.copy(SOUTH_DOCK_DROP);
+        this.activity = 'run';
+        this.grounded = true;
+      } else if (Math.hypot(this.position.x - ISLAND_DOCK_DROP.x, this.position.z - ISLAND_DOCK_DROP.z) < 28) {
+        this.position.copy(ISLAND_DOCK_DROP);
+        this.activity = 'run';
+        this.grounded = true;
+      } else {
+        this.position.set(this.position.x, WATER_LEVEL - 0.58, this.position.z + 2.6);
+        this.activity = 'swim';
+        this.audioRef?.playSplash();
+      }
     }
   }
 
@@ -1135,6 +1182,7 @@ export class PlayerController {
         currentY: this.position.y,
       });
       const pitchSlope = THREE.MathUtils.clamp(Math.atan2(this.position.y - aheadY, 0.9), -0.32, 0.32);
+      this.bikePitch = THREE.MathUtils.lerp(this.bikePitch, pitchSlope, Math.min(1, dt * 12));
 
       this.pedalAngle = this.bicycles.updateActiveBike(
         this.position,
@@ -1142,7 +1190,7 @@ export class PlayerController {
         this.bikeSpeed,
         this.bikeSteer,
         this.bikeLean,
-        pitchSlope,
+        this.bikePitch,
         dt
       );
     } else if (this.activity === 'row') {
@@ -1179,8 +1227,7 @@ export class PlayerController {
       this.rowboatGroup.position.set(this.rowboatPos.x, WATER_LEVEL + 0.08 + Math.sin(elapsed * 2.2) * 0.04, this.rowboatPos.z);
       this.rowboatGroup.rotation.set(0, this.rowboatYaw, this.rowboatTurnLean);
 
-      const seatY = this.boatKind === 'dragon_raft' ? WATER_LEVEL + 0.42 : WATER_LEVEL + 0.86;
-      this.position.set(this.rowboatPos.x, seatY, this.rowboatPos.z);
+      this.position.set(this.rowboatPos.x, WATER_LEVEL + 0.86, this.rowboatPos.z);
       this.yaw = this.rowboatYaw;
 
       if (Math.abs(this.rowboatSpeed) > 0.6) {
@@ -1244,11 +1291,13 @@ export class PlayerController {
     }
     if (this.celebrateTimer > 0) this.celebrateTimer = Math.max(0, this.celebrateTimer - dt);
 
-    // --- 同步现代航拍旅人位置与骨骼姿态 ---
+    // --- 同步现代航拍旅人位置与骨骼姿态（骑车时严格共用单车 tiltGroup 坐标系）---
     if (this.activity === 'bike') {
-      this.heroGroup.position.set(this.position.x, this.position.y + 0.42, this.position.z);
-      this.heroGroup.rotation.set(0, this.yaw, this.bikeLean);
+      this.heroGroup.rotation.order = 'YXZ';
+      this.heroGroup.position.copy(this.position);
+      this.heroGroup.rotation.set(this.bikePitch, this.yaw, this.bikeLean);
     } else {
+      this.heroGroup.rotation.order = 'XYZ';
       this.heroGroup.position.copy(this.position);
       this.heroGroup.rotation.set(0, this.yaw, 0);
     }
@@ -1337,18 +1386,13 @@ export class PlayerController {
       if (nearBike) {
         actions.push({ id: 'mount_bike', keyHint: 'F', label: '骑上共享单车兜风', highlight: true });
       }
-      const dragonPos = new THREE.Vector3();
-      this.boats.getDragonRaftRiderPose(dragonPos);
-      if (Math.hypot(px - dragonPos.x, pz - dragonPos.z) < 14.5) {
-        actions.push({ id: 'board_dragon', keyHint: 'F', label: '登上游龙竹筏', highlight: true });
+      if (this.boats.getNearestRaftSegmentDistance(px, pz) < 22.0) {
+        actions.push({ id: 'board_dragon', keyHint: 'F', label: '登上 11 截游龙竹筏', highlight: true });
+      } else if (nearDock === 'south') {
+        actions.push({ id: 'wait_dragon', keyHint: '候船', label: '游龙竹筏巡游中，驶近按 F 上船' });
       }
       if (Math.hypot(px - this.rowboatPos.x, pz - this.rowboatPos.z) < 12.5) {
-        const boatLabel =
-          this.boatKind === 'duck'
-            ? '上船开小黄鸭'
-            : this.boatKind === 'swan'
-              ? '上船开白天鹅'
-              : '上船开游龙竹筏';
+        const boatLabel = this.boatKind === 'duck' ? '上船开小黄鸭' : '上船开白天鹅';
         actions.push({ id: 'board_rowboat', keyHint: 'F', label: boatLabel, highlight: true });
       }
       if (nearDock) {

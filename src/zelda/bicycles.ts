@@ -10,6 +10,13 @@ export interface BikeSpawnSpec {
   color: 'cyan' | 'yellow';
 }
 
+export const BIKE_BB_POS = new THREE.Vector3(0, 0.36, -0.04);
+export const BIKE_CRANK_RADIUS = 0.135;
+export const BIKE_SADDLE_POS = new THREE.Vector3(0, 0.84, -0.24);
+export const BIKE_HEAD_POS = new THREE.Vector3(0, 0.82, 0.34);
+/** 车把握把中心在 steerGroup 局部坐标系中的精确位置（与 HeroCharacter 手部 IK 严格对齐） */
+export const BIKE_GRIP_IN_STEER = new THREE.Vector3(0.27, 0.26, -0.14);
+
 const BIKE_SPAWN_SPECS: BikeSpawnSpec[] = [
   { x: 65, z: 65, yaw: 1.38, color: 'cyan' },
   { x: 91, z: 72, yaw: -1.42, color: 'yellow' },
@@ -115,27 +122,26 @@ export class SharedBicycleSystem {
 
     const wheelY = 0.34;
     const rearZ = -0.54;
-    const frontZ = 0.56;
-    const bbPos = new THREE.Vector3(0, 0.34, -0.06);
-    const seatTop = new THREE.Vector3(0, 0.86, -0.24);
-    const headTop = new THREE.Vector3(0, 0.84, 0.38);
-    const headBot = new THREE.Vector3(0, 0.64, 0.44);
+    const bbPos = BIKE_BB_POS;
+    const seatTop = new THREE.Vector3(0, 0.74, -0.22);
+    const headTop = BIKE_HEAD_POS;
+    const headBot = new THREE.Vector3(0, 0.60, 0.40);
     const rearHub = new THREE.Vector3(0, wheelY, rearZ);
 
-    // 车架管件
+    // 车架管件（城市休闲车几何比例）
     addTubeBetween(tiltGroup, bbPos, seatTop, 0.032, frameMat);
     addTubeBetween(tiltGroup, bbPos, headBot, 0.036, frameMat);
-    addTubeBetween(tiltGroup, new THREE.Vector3(0, 0.72, -0.19), headTop, 0.030, frameMat);
+    addTubeBetween(tiltGroup, new THREE.Vector3(0, 0.66, -0.18), headTop, 0.030, frameMat);
     addTubeBetween(tiltGroup, headTop, headBot, 0.034, frameMat);
     for (const sx of [-0.048, 0.048]) {
       addTubeBetween(tiltGroup, new THREE.Vector3(sx * 0.4, bbPos.y, bbPos.z), new THREE.Vector3(sx, rearHub.y, rearHub.z), 0.018, frameMat);
-      addTubeBetween(tiltGroup, new THREE.Vector3(sx * 0.4, 0.72, -0.19), new THREE.Vector3(sx, rearHub.y, rearHub.z), 0.016, frameMat);
+      addTubeBetween(tiltGroup, new THREE.Vector3(sx * 0.4, 0.66, -0.18), new THREE.Vector3(sx, rearHub.y, rearHub.z), 0.016, frameMat);
     }
 
-    // 坐管与车座
-    addTubeBetween(tiltGroup, seatTop, new THREE.Vector3(0, 0.96, -0.27), 0.022, this.rimMetalMat);
-    const saddle = new THREE.Mesh(new RoundedBoxGeometry(0.18, 0.065, 0.28, 2, 0.025), this.seatDarkMat);
-    saddle.position.set(0, 0.98, -0.28);
+    // 坐管与宽软车座
+    addTubeBetween(tiltGroup, seatTop, BIKE_SADDLE_POS, 0.022, this.rimMetalMat);
+    const saddle = new THREE.Mesh(new RoundedBoxGeometry(0.20, 0.068, 0.28, 2, 0.028), this.seatDarkMat);
+    saddle.position.copy(BIKE_SADDLE_POS);
     saddle.castShadow = true;
     tiltGroup.add(saddle);
 
@@ -161,13 +167,13 @@ export class SharedBicycleSystem {
     crankGroup.add(chainRing);
 
     const mkPedal = (side: -1 | 1) => {
-      const arm = new THREE.Mesh(new RoundedBoxGeometry(0.025, 0.17, 0.032, 1, 0.01), this.rimMetalMat);
-      arm.position.set(side * 0.085, side * 0.08, 0);
+      const arm = new THREE.Mesh(new RoundedBoxGeometry(0.025, BIKE_CRANK_RADIUS + 0.02, 0.032, 1, 0.01), this.rimMetalMat);
+      arm.position.set(side * 0.085, side * BIKE_CRANK_RADIUS * 0.5, 0);
       crankGroup.add(arm);
 
       const pedal = new THREE.Group();
-      pedal.position.set(side * 0.145, side * 0.16, 0);
-      const pad = new THREE.Mesh(new RoundedBoxGeometry(0.1, 0.028, 0.08, 1, 0.01), this.seatDarkMat);
+      pedal.position.set(side * 0.145, side * BIKE_CRANK_RADIUS, 0);
+      const pad = new THREE.Mesh(new RoundedBoxGeometry(0.11, 0.03, 0.088, 1, 0.01), this.seatDarkMat);
       pedal.add(pad);
       crankGroup.add(pedal);
       return pedal;
@@ -176,7 +182,7 @@ export class SharedBicycleSystem {
     const pedalR = mkPedal(1);
     tiltGroup.add(crankGroup);
 
-    // 前转向总成（前叉 + 前轮 + 车把 + 铃铛 + 车筐 + 夜间车灯）
+    // 前转向总成（前叉 + 前轮 + 后掠式城市车把 + 铃铛 + 车筐 + 夜间车灯）
     const steerGroup = new THREE.Group();
     steerGroup.position.copy(headTop);
     tiltGroup.add(steerGroup);
@@ -195,23 +201,20 @@ export class SharedBicycleSystem {
     frontWheel.position.set(0, -0.49, 0.04);
     forkPivot.add(frontWheel);
 
-    // 车把立管 + 横把 + 手套 + 铃铛
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.22, 8), this.rimMetalMat);
-    stem.position.set(0, 0.12, -0.02);
-    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.56, 8), this.rimMetalMat);
-    bar.rotation.z = Math.PI * 0.5;
-    bar.position.set(0, 0.22, -0.03);
-    forkPivot.add(stem, bar);
-
-    for (const sx of [-0.24, 0.24]) {
-      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.12, 8), this.seatDarkMat);
-      grip.rotation.z = Math.PI * 0.5;
-      grip.position.set(sx, 0.22, -0.03);
-      forkPivot.add(grip);
+    // 舒适后掠式立管与弯把（精确对齐 BIKE_GRIP_IN_STEER）
+    const stemTop = new THREE.Vector3(0, 0.24, -0.06);
+    addTubeBetween(steerGroup, new THREE.Vector3(0, 0, 0), stemTop, 0.02, this.rimMetalMat);
+    for (const sx of [-1, 1]) {
+      const shoulderPt = new THREE.Vector3(sx * 0.16, 0.26, -0.085);
+      const gripInner = new THREE.Vector3(sx * 0.22, BIKE_GRIP_IN_STEER.y, -0.115);
+      const gripOuter = new THREE.Vector3(sx * 0.32, BIKE_GRIP_IN_STEER.y, -0.165);
+      addTubeBetween(steerGroup, stemTop, shoulderPt, 0.015, this.rimMetalMat);
+      addTubeBetween(steerGroup, shoulderPt, gripInner, 0.015, this.rimMetalMat);
+      addTubeBetween(steerGroup, gripInner, gripOuter, 0.024, this.seatDarkMat);
     }
     const bell = new THREE.Mesh(new THREE.SphereGeometry(0.028, 10, 8), this.brassMat);
-    bell.position.set(0.14, 0.25, -0.03);
-    forkPivot.add(bell);
+    bell.position.set(0.15, 0.28, -0.085);
+    steerGroup.add(bell);
 
     // 前车筐
     const basket = new THREE.Mesh(new RoundedBoxGeometry(0.28, 0.19, 0.22, 2, 0.03), this.basketMat);
@@ -262,9 +265,6 @@ export class SharedBicycleSystem {
     root.traverse((obj) => {
       obj.layers.set(1);
     });
-
-    // 确保前轮位置对齐实际 frontZ
-    void frontZ;
 
     return {
       root,
