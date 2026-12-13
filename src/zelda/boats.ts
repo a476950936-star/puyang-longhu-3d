@@ -455,16 +455,16 @@ export function createZeldaBoatsAndDragonRaft(): BoatsAndDragonHandle {
   const boatPos = new THREE.Vector3();
   const boatTan = new THREE.Vector3();
 
-  // 预计算靠近南岸码头（西侧约 30m 正在东驶靠岸）的航线进度
+  // 预计算靠近南岸码头（西侧约 17m 正在东驶靠岸）的航线进度
   let pierApproachFrac = 0.36;
   let bestApproachScore = 1e9;
   for (let i = 0; i < 240; i++) {
     const f = i / 240;
     raftRoute.getPointAt(f, tmpPt);
     raftRoute.getTangentAt(f, tmpTan);
-    // 目标位置：龙头在 (50, 20) 附近、正朝东南 (+X, +Z) 驶向南岸码头 (78, 30)
-    if (tmpTan.x > 0 && tmpPt.x > 24 && tmpPt.x < 68 && tmpPt.z > 4) {
-      const distToTarget = Math.hypot(tmpPt.x - 50, tmpPt.z - 20);
+    // 目标位置：龙头在 (62, 25) 附近、正朝东南 (+X, +Z) 缓缓驶向南岸码头 (78, 30)
+    if (tmpTan.x > 0 && tmpPt.x > 40 && tmpPt.x < 72 && tmpPt.z > 10) {
+      const distToTarget = Math.hypot(tmpPt.x - 62, tmpPt.z - 25);
       if (distToTarget < bestApproachScore) {
         bestApproachScore = distToTarget;
         pierApproachFrac = f;
@@ -512,8 +512,9 @@ export function createZeldaBoatsAndDragonRaft(): BoatsAndDragonHandle {
     const raftGlow = Math.max(nightGlow, sunsetFactor * 0.42);
 
     const headNow = raftWorldPositions[0];
-    const nearSouthPierWindow = headNow.x >= 64 && headNow.x <= 100 && headNow.z > 16;
-    const raftSpeed = nearSouthPierWindow ? 0.0068 : 0.0155;
+    const nearSouthPierWindow = headNow.x >= 60 && headNow.x <= 102 && headNow.z > 14;
+    // 悠闲赏景游湖速度（巡航约 3.7m/s，靠近码头放缓至约 2.1m/s 方便登船）
+    const raftSpeed = nearSouthPierWindow ? 0.0032 : 0.0056;
     raftFrac = (raftFrac + dt * raftSpeed) % 1.0;
 
     syncRaftSegments(elapsed);
@@ -589,8 +590,8 @@ export function createZeldaBoatsAndDragonRaft(): BoatsAndDragonHandle {
     summonRaftApproachPier() {
       const head = raftWorldPositions[0];
       raftRoute.getTangentAt(raftFrac, tmpTan);
-      // 仅当龙头已在码头西侧正朝东驶向码头、或恰好停留在码头正前方时保留当前位置；否则立即调至西侧 ~30m 处迎面驶来
-      const isApproachingOrAtPier = tmpTan.x > 0.2 && head.z > 6 && head.x >= 34 && head.x <= 84;
+      // 仅当龙头已在码头西侧正朝东驶向码头、或恰好停留在码头正前方时保留当前位置；否则调至西侧 ~17m 处悠然驶来
+      const isApproachingOrAtPier = tmpTan.x > 0.2 && head.z > 12 && head.x >= 52 && head.x <= 84;
       if (!isApproachingOrAtPier) {
         raftFrac = pierApproachFrac;
         syncRaftSegments(lastElapsed);

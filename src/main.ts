@@ -76,6 +76,7 @@ function bootstrap(): void {
   let droneMode = false;
   let coverMode = false;
   let wardrobeMode = false;
+  let wardrobeCamFocus: 'full' | 'shoes' = 'full';
   let wardrobeTargetYaw = 0.22;
   let wardrobeCurrentYaw = 0.22;
   let wardrobeDragging = false;
@@ -643,21 +644,32 @@ function bootstrap(): void {
     }
   }
 
+  function computeWardrobeCameraPose(): void {
+    const p = longhuScene.player.position;
+    const narrow = window.innerWidth <= 900;
+    if (wardrobeCamFocus === 'shoes') {
+      const xShift = narrow ? 0 : 0.56;
+      wardrobeCamPos.set(p.x + xShift, p.y + (narrow ? 0.52 : 0.58), p.z + (narrow ? 3.2 : 2.65));
+      wardrobeLookTarget.set(p.x + xShift, p.y + (narrow ? 0.16 : 0.26), p.z);
+    } else {
+      const xShift = narrow ? 0 : 0.90;
+      wardrobeCamPos.set(p.x + xShift, p.y + (narrow ? 0.95 : 1.25), p.z + (narrow ? 5.15 : 4.5));
+      wardrobeLookTarget.set(p.x + xShift, p.y + (narrow ? 0.45 : 0.90), p.z);
+    }
+  }
+
   function openWardrobeStudio(fromCover: boolean): void {
     if (droneMode) setDroneMode(false);
     coverMode = false;
     entryCover.hide();
     wardrobeMode = true;
+    wardrobeCamFocus = 'full';
     wardrobeTargetYaw = 0.24;
     wardrobeCurrentYaw = 0.24;
     director.controls.enabled = false;
     longhuScene.player.setWardrobePreview(true, wardrobeTargetYaw);
     // 立即对准全身特写机位，避免从高空飞越楼房穿模
-    const p = longhuScene.player.position;
-    const narrow = window.innerWidth <= 900;
-    const xShift = narrow ? 0 : 0.92;
-    wardrobeCamPos.set(p.x + xShift, p.y + (narrow ? 0.95 : 1.32), p.z + (narrow ? 5.2 : 4.55));
-    wardrobeLookTarget.set(p.x + xShift, p.y + (narrow ? 0.45 : 0.96), p.z);
+    computeWardrobeCameraPose();
     camera.position.copy(wardrobeCamPos);
     director.controls.target.copy(wardrobeLookTarget);
     camera.lookAt(wardrobeLookTarget);
@@ -889,11 +901,17 @@ function bootstrap(): void {
         const saved = multiplayer.setAvatar(next, nickname.trim() ? nickname : undefined);
         longhuScene.player.hero.applyAvatar(saved);
       },
+      onTabChange(tabId) {
+        wardrobeCamFocus = tabId === 'shoes' ? 'shoes' : 'full';
+      },
       onRotateDelta(deltaRad) {
         wardrobeTargetYaw += deltaRad;
       },
       onFlipBack() {
         wardrobeTargetYaw += Math.PI;
+      },
+      onResetFullView() {
+        wardrobeCamFocus = 'full';
       },
       onPreviewEmote() {
         longhuScene.player.triggerSocialEmote(Math.random() > 0.45 ? 'wave' : 'cheer');
@@ -1547,16 +1565,12 @@ function bootstrap(): void {
       director.controls.target.set(62, 6, -30);
       camera.lookAt(director.controls.target);
     } else if (wardrobeMode) {
-      // 3D 换装间全身近景转台特写（从龙角帽到荧光鞋完整入镜，避开右侧换装面板）
+      // 3D 换装间全身 / 选鞋近景特写机位平滑切换
       wardrobeCurrentYaw += (wardrobeTargetYaw - wardrobeCurrentYaw) * Math.min(1, dt * 11);
       longhuScene.player.setPreviewYaw(wardrobeCurrentYaw);
-      const p = longhuScene.player.position;
-      const narrow = window.innerWidth <= 900;
-      const xShift = narrow ? 0 : 0.92;
-      wardrobeCamPos.set(p.x + xShift, p.y + (narrow ? 0.95 : 1.32), p.z + (narrow ? 5.2 : 4.55));
-      wardrobeLookTarget.set(p.x + xShift, p.y + (narrow ? 0.45 : 0.96), p.z);
-      camera.position.lerp(wardrobeCamPos, Math.min(1, dt * 8));
-      director.controls.target.lerp(wardrobeLookTarget, Math.min(1, dt * 8));
+      computeWardrobeCameraPose();
+      camera.position.lerp(wardrobeCamPos, Math.min(1, dt * 7.5));
+      director.controls.target.lerp(wardrobeLookTarget, Math.min(1, dt * 7.5));
       camera.lookAt(director.controls.target);
     } else if (!droneMode) {
       director.update(dt, longhuScene);

@@ -113,7 +113,18 @@ export interface WalkableHeightOptions {
   currentY?: number;
 }
 
-/** 获取小人/物体可站立通行高度（严格区分水上游泳与桥面行走，防止从桥洞游过时被吸上桥面） */
+/** 获取南岸弧形观景广场或市政服务中心大广场顶面高度（防止人物脚部与鞋履沉入广场石砖） */
+export function getPlazaHeight(x: number, z: number): number | null {
+  if (Math.hypot(x - PLAZA_POS.x, z - PLAZA_POS.z) <= 14.8) {
+    return LAND_Y + 0.24;
+  }
+  if (Math.abs(x + 36) <= 73 && Math.abs(z + 196) <= 48) {
+    return LAND_Y + 0.28;
+  }
+  return null;
+}
+
+/** 获取小人/物体可站立通行高度（严格区分水上游泳与桥面行走，并贴合码头与观景广场顶面） */
 export function getWalkableHeight(x: number, z: number, options: WalkableHeightOptions = {}): number {
   const allowBridge = options.allowBridge ?? true;
   if (allowBridge) {
@@ -126,6 +137,8 @@ export function getWalkableHeight(x: number, z: number, options: WalkableHeightO
   }
   const dockY = getDockHeight(x, z);
   if (dockY !== null) return dockY;
+  const plazaY = getPlazaHeight(x, z);
+  if (plazaY !== null) return Math.max(plazaY, getGroundHeight(x, z));
   return getGroundHeight(x, z);
 }
 

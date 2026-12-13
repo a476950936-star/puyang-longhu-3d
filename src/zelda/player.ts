@@ -242,7 +242,7 @@ export class PlayerController {
     private readonly cicadaHunt: CicadaHuntHandle
   ) {
     this.heroGroup.visible = true;
-    this.position.set(68, getGroundHeight(68, 66), 66);
+    this.position.set(68, getWalkableHeight(68, 66, { allowBridge: false }), 66);
     this.heroGroup.position.copy(this.position);
     this.heroGroup.rotation.y = this.yaw;
     this.group.add(this.heroGroup);
@@ -598,11 +598,11 @@ export class PlayerController {
       }
       this.stopFishing();
       if (this.activity === 'swim') {
-        this.position.set(68, getWalkableHeight(68, 66, { allowBridge: false }) + 0.06, 66);
+        this.position.set(68, getWalkableHeight(68, 66, { allowBridge: false }), 66);
         this.activity = 'run';
         this.grounded = true;
       } else {
-        this.position.y = getWalkableHeight(this.position.x, this.position.z, { allowBridge: this.onBridge, currentY: this.position.y }) + 0.06;
+        this.position.y = getWalkableHeight(this.position.x, this.position.z, { allowBridge: this.onBridge, currentY: this.position.y });
       }
       if (typeof previewYaw === 'number') {
         this.yaw = previewYaw;
@@ -696,7 +696,7 @@ export class PlayerController {
       this.position.copy(SOUTH_DOCK_DROP);
       this.yaw = Math.PI + 0.25;
     } else {
-      this.position.set(68, getGroundHeight(68, 66), 66);
+      this.position.set(68, getWalkableHeight(68, 66, { allowBridge: false }), 66);
       this.yaw = Math.PI;
     }
     this.heroGroup.position.copy(this.position);

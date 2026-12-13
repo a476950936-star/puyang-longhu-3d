@@ -785,42 +785,43 @@ export class HeroCharacter {
     shinGeo.translate(0, -0.17, 0);
 
     const buildShoeSet = (shin: THREE.Group): Record<AvatarShoesId, THREE.Group> => {
+      // 鞋底严格齐平地面 y=0.00（legPivot 0.70 - shin 0.34 - soleBottom 0.36 = 0）
       // (a) 运动鞋
       const sneaker = new THREE.Group();
-      const sUpper = new THREE.Mesh(new RoundedBoxGeometry(0.145, 0.1, 0.25, 2, 0.04), this.shoeTrimMat);
-      sUpper.position.set(0, -0.34, 0.04);
-      const sSole = new THREE.Mesh(new RoundedBoxGeometry(0.155, 0.04, 0.265, 2, 0.02), shoeMat);
-      sSole.position.set(0, -0.38, 0.045);
+      const sUpper = new THREE.Mesh(new RoundedBoxGeometry(0.15, 0.10, 0.26, 2, 0.04), this.shoeTrimMat);
+      sUpper.position.set(0, -0.295, 0.045);
+      const sSole = new THREE.Mesh(new RoundedBoxGeometry(0.16, 0.042, 0.275, 2, 0.02), shoeMat);
+      sSole.position.set(0, -0.338, 0.048);
       sneaker.add(sUpper, sSole);
 
       // (b) 焦糖复古马丁短靴
       const boots = new THREE.Group();
-      const bShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.084, 0.082, 0.18, 12), bootLeatherMat);
-      bShaft.position.set(0, -0.27, 0.0);
-      const bFoot = new THREE.Mesh(new RoundedBoxGeometry(0.15, 0.10, 0.26, 2, 0.04), bootLeatherMat);
-      bFoot.position.set(0, -0.34, 0.045);
-      const bSole = new THREE.Mesh(new RoundedBoxGeometry(0.16, 0.045, 0.275, 2, 0.02), darkSoleMat);
-      bSole.position.set(0, -0.385, 0.048);
+      const bShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.085, 0.20, 12), bootLeatherMat);
+      bShaft.position.set(0, -0.22, 0.0);
+      const bFoot = new THREE.Mesh(new RoundedBoxGeometry(0.155, 0.105, 0.27, 2, 0.04), bootLeatherMat);
+      bFoot.position.set(0, -0.295, 0.048);
+      const bSole = new THREE.Mesh(new RoundedBoxGeometry(0.165, 0.046, 0.285, 2, 0.02), darkSoleMat);
+      bSole.position.set(0, -0.336, 0.05);
       boots.add(bShaft, bFoot, bSole);
 
       // (c) 学院乐福小皮鞋
       const loafers = new THREE.Group();
-      const lUpper = new THREE.Mesh(new RoundedBoxGeometry(0.142, 0.085, 0.245, 2, 0.036), loaferMat);
-      lUpper.position.set(0, -0.35, 0.04);
-      const lBuckle = new THREE.Mesh(new RoundedBoxGeometry(0.075, 0.018, 0.04, 1, 0.006), goldMat);
-      lBuckle.position.set(0, -0.305, 0.09);
-      const lSole = new THREE.Mesh(new RoundedBoxGeometry(0.148, 0.032, 0.255, 1, 0.014), darkSoleMat);
-      lSole.position.set(0, -0.388, 0.042);
+      const lUpper = new THREE.Mesh(new RoundedBoxGeometry(0.146, 0.088, 0.255, 2, 0.036), loaferMat);
+      lUpper.position.set(0, -0.305, 0.045);
+      const lBuckle = new THREE.Mesh(new RoundedBoxGeometry(0.082, 0.022, 0.046, 1, 0.008), goldMat);
+      lBuckle.position.set(0, -0.26, 0.095);
+      const lSole = new THREE.Mesh(new RoundedBoxGeometry(0.152, 0.036, 0.265, 1, 0.014), darkSoleMat);
+      lSole.position.set(0, -0.342, 0.046);
       loafers.add(lUpper, lBuckle, lSole);
 
-      // (d) 夏夜荧光跑鞋
+      // (d) 夏夜荧光跑鞋（高亮发光鞋底 + 炫光鞋头与侧翼灯条）
       const glow = new THREE.Group();
-      const gUpper = new THREE.Mesh(new RoundedBoxGeometry(0.148, 0.102, 0.255, 2, 0.04), ctrlBodyMat);
-      gUpper.position.set(0, -0.34, 0.04);
-      const gStripe = new THREE.Mesh(new RoundedBoxGeometry(0.156, 0.025, 0.18, 1, 0.01), this.glowSoleMat);
-      gStripe.position.set(0, -0.33, 0.04);
-      const gSole = new THREE.Mesh(new RoundedBoxGeometry(0.162, 0.044, 0.272, 2, 0.02), this.glowSoleMat);
-      gSole.position.set(0, -0.382, 0.046);
+      const gUpper = new THREE.Mesh(new RoundedBoxGeometry(0.152, 0.102, 0.265, 2, 0.04), ctrlBodyMat);
+      gUpper.position.set(0, -0.295, 0.046);
+      const gStripe = new THREE.Mesh(new RoundedBoxGeometry(0.162, 0.028, 0.21, 1, 0.012), this.glowSoleMat);
+      gStripe.position.set(0, -0.285, 0.052);
+      const gSole = new THREE.Mesh(new RoundedBoxGeometry(0.168, 0.05, 0.285, 2, 0.022), this.glowSoleMat);
+      gSole.position.set(0, -0.335, 0.05);
       glow.add(gUpper, gStripe, gSole);
 
       const set: Record<AvatarShoesId, THREE.Group> = { sneaker, boots, loafers, glow };

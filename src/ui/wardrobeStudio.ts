@@ -12,16 +12,18 @@ import {
   type AvatarOptionItem,
 } from '../zelda/avatarConfig';
 
+export type WardrobeTabId = 'hat' | 'glasses' | 'outfit' | 'shoes' | 'accessory';
+
 export interface WardrobeStudioCallbacks {
   onChangeAvatar: (next: AvatarConfig, nickname: string) => void;
+  onTabChange?: (tabId: WardrobeTabId) => void;
   onRotateDelta: (deltaRad: number) => void;
   onFlipBack: () => void;
+  onResetFullView?: () => void;
   onPreviewEmote: () => void;
   onConfirm: (avatar: AvatarConfig, nickname: string, fromCover: boolean) => void;
   onCancel: (fromCover: boolean) => void;
 }
-
-type WardrobeTabId = 'hat' | 'glasses' | 'outfit' | 'shoes' | 'accessory';
 
 const TAB_SPECS: Array<{ id: WardrobeTabId; icon: string; label: string }> = [
   { id: 'hat', icon: '🧢', label: '帽子' },
@@ -89,7 +91,8 @@ export class WardrobeStudio {
     stageBtns.append(
       mkStageBtn('⟲ 左转', '向左旋转 45°', () => this.callbacks.onRotateDelta(-Math.PI * 0.28)),
       mkStageBtn('⟳ 右转', '向右旋转 45°', () => this.callbacks.onRotateDelta(Math.PI * 0.28)),
-      mkStageBtn('🔄 转身看背饰', '切换正面 / 背面视角检查背包、围巾与光翼', () => this.callbacks.onFlipBack()),
+      mkStageBtn('🔄 看背饰', '切换正面 / 背面视角检查背包、围巾与光翼', () => this.callbacks.onFlipBack()),
+      mkStageBtn('🔍 全身', '切回全身展示镜头', () => this.callbacks.onResetFullView?.()),
       mkStageBtn('🎲 随机盲盒', '随机生成一整套创意造型', () => this.applyRandom()),
       mkStageBtn('👋 试做动作', '预览角色欢呼挥手姿态', () => this.callbacks.onPreviewEmote())
     );
@@ -313,6 +316,7 @@ export class WardrobeStudio {
         tp.setAttribute('hidden', 'until-found');
       }
     });
+    this.callbacks.onTabChange?.(tabId);
   }
 
   private updateField<K extends keyof AvatarConfig>(field: K, value: AvatarConfig[K]): void {
@@ -370,6 +374,7 @@ export class WardrobeStudio {
     this.open = true;
     this.root.hidden = false;
     document.body.classList.add('wardrobe-mode-active');
+    this.callbacks.onTabChange?.(this.activeTab);
   }
 
   public close(): void {
