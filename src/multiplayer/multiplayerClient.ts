@@ -78,7 +78,12 @@ export type MpEventData =
   | { kind: 'highfive'; targetId: string; targetName: string; x: number; y: number; z: number }
   | { kind: 'rally'; x: number; y: number; z: number; placeName: string }
   | { kind: 'countdown_fw'; x: number; y: number; z: number; placeName: string }
-  | { kind: 'catch'; category: 'fish' | 'cicada'; name: string; rarity: string };
+  | { kind: 'catch'; category: 'fish' | 'cicada'; name: string; rarity: string }
+  | { kind: 'hold_hand'; leaderId: string; leaderName: string; followerId: string; followerName: string; active: boolean }
+  | { kind: 'boat_coop'; captainId: string; captainName: string; passengerId: string; passengerName: string; active: boolean }
+  | { kind: 'boat_boost'; captainId: string; boosterName: string }
+  | { kind: 'duo_pose'; partnerId: string; partnerName: string; pose: 'heart' | 'peace'; x: number; y: number; z: number; yaw: number }
+  | { kind: 'env_sync'; hours: number; season: number; rain: boolean };
 
 export interface RemotePeerSummary {
   id: string;
@@ -714,6 +719,8 @@ export class MultiplayerClient {
         prevPeer.name !== summary.name ||
         prevPeer.colorIdx !== summary.colorIdx ||
         prevPeer.avPacked !== summary.avPacked ||
+        prevPeer.act !== summary.act ||
+        prevPeer.bk !== summary.bk ||
         prevPeer.fc !== summary.fc ||
         prevPeer.cc !== summary.cc ||
         prevPeer.hf !== summary.hf;

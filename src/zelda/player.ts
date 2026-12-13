@@ -16,7 +16,7 @@ import {
   getWalkableHeight,
 } from './terrain';
 import { toonMat } from './toon';
-import { HeroCharacter, type HeroAnimState } from './heroModel';
+import { HeroCharacter, type HeroAnimState, type HeroDuoPose } from './heroModel';
 import { SharedBicycleSystem } from './bicycles';
 import type { FireworkStyle, FireworkSystem } from './fireworks';
 import {
@@ -27,7 +27,7 @@ import {
 import type { CicadaCatchResult, CicadaHuntHandle } from './cicadaHunt';
 import type { AmbientAudioController } from '../core/ambientAudio';
 
-export type PlayerActivity = 'run' | 'swim' | 'bike' | 'row' | 'ferry' | 'ride_dragon' | 'fish';
+export type PlayerActivity = 'run' | 'swim' | 'bike' | 'row' | 'boat_passenger' | 'ferry' | 'ride_dragon' | 'fish';
 export type FishPhase = 'idle' | 'waiting' | 'bite' | 'caught';
 export type DrivableBoatKind = 'duck' | 'swan';
 
@@ -44,6 +44,8 @@ export interface NearbyPeerHint {
   x: number;
   y: number;
   z: number;
+  yaw: number;
+  act: HeroAnimState;
 }
 
 export interface PlayerContextAction {
@@ -51,6 +53,11 @@ export interface PlayerContextAction {
     | 'fish'
     | 'catch_cicada'
     | 'highfive'
+    | 'hold_hand'
+    | 'release_hand'
+    | 'duo_pose'
+    | 'board_coop_boat'
+    | 'boost_coop_boat'
     | 'board_rowboat'
     | 'disembark'
     | 'ferry'
@@ -228,9 +235,25 @@ export class PlayerController {
     onBikeBell?: (pos: THREE.Vector3) => void;
     onHighFivePeer?: (peer: NearbyPeerHint) => void;
     onFishCatch?: (fish: FishCatchItem) => void;
+    onToggleHoldHand?: (peer: NearbyPeerHint | null) => void;
+    onTriggerDuoPose?: (peer: NearbyPeerHint) => void;
+    onBoardCoopBoat?: (peer: NearbyPeerHint) => void;
+    onLeaveCoopBoat?: (captainId: string) => void;
+    onBoostCoopBoat?: (captainId: string) => void;
   } | null = null;
   private dragonSeatSlot = 1;
   private nearestPeer: NearbyPeerHint | null = null;
+
+  // 亲密结伴状态：牵手跟跑 / 双人同船 / 双人合拍 Pose
+  private holdingLeaderId: string | null = null;
+  private holdingLeaderName = '';
+  private holdingFollowerId: string | null = null;
+  private coopCaptainId: string | null = null;
+  private coopCaptainName = '';
+  private coopBoostTimer = 0;
+  private coopBoostCooldown = 0;
+  private duoPose: HeroDuoPose = 'none';
+  private duoPoseTimer = 0;
 
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
   private readonly onKeyUpBound: (e: KeyboardEvent) => void;
@@ -346,6 +369,10 @@ export class PlayerController {
         this.triggerFireworkShow();
       } else if (code === 'KeyV') {
         this.triggerHighFive();
+      } else if (code === 'KeyX') {
+        this.triggerToggleHoldHand();
+      } else if (code === 'KeyZ') {
+        this.triggerDuoPose();
       }
     };
     this.onKeyUpBound = (e: KeyboardEvent) => {
@@ -384,8 +411,202 @@ export class PlayerController {
     onBikeBell?: (pos: THREE.Vector3) => void;
     onHighFivePeer?: (peer: NearbyPeerHint) => void;
     onFishCatch?: (fish: FishCatchItem) => void;
+    onToggleHoldHand?: (peer: NearbyPeerHint | null) => void;
+    onTriggerDuoPose?: (peer: NearbyPeerHint) => void;
+    onBoardCoopBoat?: (peer: NearbyPeerHint) => void;
+    onLeaveCoopBoat?: (captainId: string) => void;
+    onBoostCoopBoat?: (captainId: string) => void;
   }): void {
     this.mpEventHandlers = handlers;
+  }
+
+  public triggerToggleHoldHand(): boolean {
+    if (this.holdingLeaderId) {
+      this.mpEventHandlers?.onToggleHoldHand?.(null);
+      return true;
+    }
+    if (this.nearestPeer && this.nearestPeer.dist <= 7.5 && this.nearestPeer.act !== 'row') {
+      this.mpEventHandlers?.onToggleHoldHand?.(this.nearestPeer);
+      return true;
+    }
+    return false;
+  }
+
+  public triggerDuoPose(): boolean {
+    if (this.nearestPeer && this.nearestPeer.dist <= 7.5 && this.activity === 'run') {
+      this.mpEventHandlers?.onTriggerDuoPose?.(this.nearestPeer);
+      return true;
+    }
+    return false;
+  }
+
+  public triggerBoardCoopBoat(): boolean {
+    if (this.nearestPeer && this.nearestPeer.act === 'row' && this.nearestPeer.dist <= 13.5) {
+      this.mpEventHandlers?.onBoardCoopBoat?.(this.nearestPeer);
+      return true;
+    }
+    return false;
+  }
+
+  public triggerCoopBoatBoost(): boolean {
+    if (this.activity !== 'boat_passenger' || !this.coopCaptainId || this.coopBoostCooldown > 0) return false;
+    this.coopBoostCooldown = 1.3;
+    this.oarPhase += 2.2;
+    this.audioRef?.playSplash();
+    this.mpEventHandlers?.onBoostCoopBoat?.(this.coopCaptainId);
+    return true;
+  }
+
+  public applyCoopBoatBoost(): void {
+    this.coopBoostTimer = 2.6;
+    this.audioRef?.playSplash();
+  }
+
+  public setHoldingLeader(leaderId: string | null, leaderName = ''): void {
+    this.holdingLeaderId = leaderId;
+    this.holdingLeaderName = leaderName;
+    if (leaderId) {
+      this.duoPose = 'none';
+      this.duoPoseTimer = 0;
+      this.moveTarget = null;
+      if (this.activity === 'bike') this.dismountBike();
+      if (this.activity === 'row' || this.activity === 'ferry' || this.activity === 'ride_dragon' || this.activity === 'boat_passenger') {
+        this.disembarkBoat();
+      }
+      this.stopFishing();
+    }
+  }
+
+  public setHoldingFollower(followerId: string | null): void {
+    this.holdingFollowerId = followerId;
+  }
+
+  public getHoldingLeaderId(): string | null {
+    return this.holdingLeaderId;
+  }
+
+  public getHoldingFollowerId(): string | null {
+    return this.holdingFollowerId;
+  }
+
+  public enterCoopBoatPassenger(captainId: string, captainName: string): void {
+    if (this.activity === 'bike') this.dismountBike();
+    if (this.activity === 'row' || this.activity === 'ferry' || this.activity === 'ride_dragon') {
+      this.disembarkBoat();
+    }
+    this.stopFishing();
+    this.holdingLeaderId = null;
+    this.duoPose = 'none';
+    this.duoPoseTimer = 0;
+    this.moveTarget = null;
+    this.onBridge = false;
+    this.coopCaptainId = captainId;
+    this.coopCaptainName = captainName;
+    this.activity = 'boat_passenger';
+    this.audioRef?.playRowStroke();
+  }
+
+  public leaveCoopBoatPassenger(): void {
+    if (this.activity !== 'boat_passenger') return;
+    const prevCap = this.coopCaptainId;
+    this.coopCaptainId = null;
+    this.coopCaptainName = '';
+    const sd = getShoreSignedDistance(this.position.x, this.position.z);
+    if (sd > -9.0) {
+      this.position.set(SOUTH_DOCK_DROP.x, SOUTH_DOCK_DROP.y, SOUTH_DOCK_DROP.z);
+      this.activity = 'run';
+      this.grounded = true;
+    } else {
+      this.position.set(this.position.x + 2.2, WATER_LEVEL - 0.58, this.position.z);
+      this.activity = 'swim';
+      this.audioRef?.playSplash();
+    }
+    if (prevCap) this.mpEventHandlers?.onLeaveCoopBoat?.(prevCap);
+  }
+
+  public getCoopCaptainId(): string | null {
+    return this.coopCaptainId;
+  }
+
+  public startDuoPose(pose: 'heart_left' | 'heart_right' | 'peace', faceYaw: number, snapPos?: THREE.Vector3): void {
+    if (this.activity === 'bike') this.dismountBike();
+    if (this.activity === 'row' || this.activity === 'ferry' || this.activity === 'ride_dragon' || this.activity === 'boat_passenger') {
+      this.disembarkBoat();
+    }
+    this.stopFishing();
+    this.moveTarget = null;
+    this.holdingLeaderId = null;
+    if (snapPos) {
+      const safe = this.resolveBuildingCollision(snapPos.x, snapPos.z);
+      this.position.set(safe.x, getWalkableHeight(safe.x, safe.z, { allowBridge: this.onBridge, currentY: this.position.y }), safe.z);
+    }
+    this.yaw = faceYaw;
+    this.duoPose = pose;
+    this.duoPoseTimer = 6.8;
+    this.activity = 'run';
+    this.grounded = true;
+  }
+
+  public isInDuoPose(): boolean {
+    return this.duoPoseTimer > 0 && (this.duoPose === 'heart_left' || this.duoPose === 'heart_right' || this.duoPose === 'peace');
+  }
+
+  public syncFollowLeaderPose(leaderPos: THREE.Vector3, leaderYaw: number, dt: number): void {
+    if (!this.holdingLeaderId || !this.playMode || this.wardrobePreview || this.dronePiloting) return;
+    // 站在队长右侧约 1.08m 处并肩漫步/游泳
+    const rightX = Math.cos(leaderYaw);
+    const rightZ = -Math.sin(leaderYaw);
+    const targetX = leaderPos.x + rightX * 1.08;
+    const targetZ = leaderPos.z + rightZ * 1.08;
+    const dx = targetX - this.position.x;
+    const dz = targetZ - this.position.z;
+    const dist = Math.hypot(dx, dz);
+
+    const k = 1 - Math.exp(-9.5 * dt);
+    if (dist > 14) {
+      this.position.set(targetX, leaderPos.y, targetZ);
+    } else if (dist > 0.08) {
+      const next = this.resolveBuildingCollision(
+        THREE.MathUtils.lerp(this.position.x, targetX, k),
+        THREE.MathUtils.lerp(this.position.z, targetZ, k)
+      );
+      this.position.x = next.x;
+      this.position.z = next.z;
+      this.walkPhase += dt * Math.min(14, 7.5 + dist * 2.5);
+      this.lastMoving = dist > 0.22;
+    } else {
+      this.lastMoving = false;
+    }
+
+    let diff = leaderYaw - this.yaw;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    this.yaw += diff * Math.min(1, dt * 10);
+
+    const walkY = getWalkableHeight(this.position.x, this.position.z, { allowBridge: true, currentY: leaderPos.y });
+    if (leaderPos.y < WATER_LEVEL - 0.2) {
+      this.activity = 'swim';
+      this.position.y = WATER_LEVEL - 0.58;
+    } else {
+      this.activity = 'run';
+      this.position.y = THREE.MathUtils.lerp(this.position.y, walkY, Math.min(1, dt * 16));
+      this.grounded = true;
+    }
+  }
+
+  public syncCoopBoatPose(captainPos: THREE.Vector3, captainYaw: number, dt: number): void {
+    if (this.activity !== 'boat_passenger' || !this.coopCaptainId) return;
+    // 坐在好友小黄鸭/白天鹅游船的后舱副驾座位
+    const backX = -Math.sin(captainYaw) * 0.92;
+    const backZ = -Math.cos(captainYaw) * 0.92;
+    const tx = captainPos.x + backX;
+    const tz = captainPos.z + backZ;
+    const k = 1 - Math.exp(-14 * dt);
+    this.position.x = THREE.MathUtils.lerp(this.position.x, tx, k);
+    this.position.z = THREE.MathUtils.lerp(this.position.z, tz, k);
+    this.position.y = WATER_LEVEL + 0.92;
+    this.yaw = captainYaw;
+    this.oarPhase += dt * 4.8;
   }
 
   public setDragonSeatSlot(slot: number): void {
@@ -811,6 +1032,10 @@ export class PlayerController {
   }
 
   private handleSpaceKey(): void {
+    if (this.activity === 'boat_passenger') {
+      this.triggerCoopBoatBoost();
+      return;
+    }
     if (this.activity === 'fish') {
       this.pullFishingRod();
       return;
@@ -837,8 +1062,16 @@ export class PlayerController {
       this.dismountBike();
       return;
     }
+    if (this.activity === 'boat_passenger') {
+      this.leaveCoopBoatPassenger();
+      return;
+    }
     if (this.activity === 'row' || this.activity === 'ride_dragon' || this.activity === 'ferry') {
       this.disembarkBoat();
+      return;
+    }
+    if (this.nearestPeer && this.nearestPeer.act === 'row' && this.nearestPeer.dist <= 13.5) {
+      this.triggerBoardCoopBoat();
       return;
     }
 
@@ -1213,6 +1446,14 @@ export class PlayerController {
       this.moveDir.set(0, 0, 0);
       if (Math.abs(inForward) > 0.05 || Math.abs(inRight) > 0.05) {
         this.moveDir.addScaledVector(this.camFwd, inForward).addScaledVector(this.camRight, inRight);
+        // 玩家主动方向键移动时优雅松开牵手与退出合拍 Pose
+        if (this.holdingLeaderId) {
+          this.mpEventHandlers?.onToggleHoldHand?.(null);
+        }
+        if (this.duoPoseTimer > 0) {
+          this.duoPoseTimer = 0;
+          this.duoPose = 'none';
+        }
       } else if (this.moveTarget) {
         const dx = this.moveTarget.x - this.position.x;
         const dz = this.moveTarget.z - this.position.z;
@@ -1410,15 +1651,20 @@ export class PlayerController {
     } else if (this.activity === 'row') {
       const turnInput = -inRight;
       this.rowboatYaw += turnInput * 2.0 * dt;
+      const boostMul = this.coopBoostTimer > 0 ? 1.48 : 1.0;
       if (Math.abs(inForward) > 0.05) {
-        const accel = inForward * (sprinting ? 15.0 : 10.6);
-        this.rowboatSpeed = THREE.MathUtils.lerp(this.rowboatSpeed, accel, Math.min(1, dt * 3.2));
-        this.oarPhase += dt * (inForward > 0 ? 7.5 : -6.0);
+        const accel = inForward * (sprinting ? 15.0 : 10.6) * boostMul;
+        this.rowboatSpeed = THREE.MathUtils.lerp(this.rowboatSpeed, accel, Math.min(1, dt * 3.4));
+        this.oarPhase += dt * (inForward > 0 ? 7.5 * boostMul : -6.0);
         this.rowSfxCooldown -= dt;
         if (this.rowSfxCooldown <= 0) {
           this.rowSfxCooldown = 0.72;
           this.audioRef?.playRowStroke();
         }
+      } else if (this.coopBoostTimer > 0) {
+        // 副驾踩踏板加速即使船长松开油门也向前推进
+        this.rowboatSpeed = THREE.MathUtils.lerp(this.rowboatSpeed, 13.5, Math.min(1, dt * 3.2));
+        this.oarPhase += dt * 9.5;
       } else {
         this.rowboatSpeed *= Math.exp(-2.6 * dt);
       }
@@ -1446,6 +1692,10 @@ export class PlayerController {
 
       if (Math.abs(this.rowboatSpeed) > 0.6) {
         this.tmpWake.set(this.rowboatPos.x + fwdX * 2.7, this.rowboatPos.z + fwdZ * 2.7, fwdX, fwdZ);
+      }
+    } else if (this.activity === 'boat_passenger') {
+      if (inForward > 0.5) {
+        this.triggerCoopBoatBoost();
       }
     } else if (this.activity === 'ferry') {
       if (this.ferryMoving) {
@@ -1505,7 +1755,24 @@ export class PlayerController {
     }
     if (this.celebrateTimer > 0) this.celebrateTimer = Math.max(0, this.celebrateTimer - dt);
     if (this.waveTimer > 0) this.waveTimer = Math.max(0, this.waveTimer - dt);
-    this.lastMoving = isMovingNow;
+    if (this.coopBoostTimer > 0) this.coopBoostTimer = Math.max(0, this.coopBoostTimer - dt);
+    if (this.coopBoostCooldown > 0) this.coopBoostCooldown = Math.max(0, this.coopBoostCooldown - dt);
+    if (this.duoPoseTimer > 0) {
+      this.duoPoseTimer = Math.max(0, this.duoPoseTimer - dt);
+      if (this.duoPoseTimer <= 0) this.duoPose = 'none';
+    }
+    if (!this.holdingLeaderId) {
+      this.lastMoving = isMovingNow;
+    }
+
+    const activeDuoPose: HeroDuoPose =
+      this.duoPoseTimer > 0
+        ? this.duoPose
+        : this.holdingLeaderId
+          ? 'holding_left'
+          : this.holdingFollowerId
+            ? 'holding_right'
+            : 'none';
 
     // --- 同步现代航拍旅人位置与骨骼姿态（骑车时严格共用单车 tiltGroup 坐标系）---
     if (this.activity === 'bike') {
@@ -1520,7 +1787,7 @@ export class PlayerController {
 
     const animState: HeroAnimState =
       this.activity === 'run'
-        ? isMovingNow
+        ? this.lastMoving
           ? 'run'
           : 'idle'
         : this.activity;
@@ -1531,6 +1798,7 @@ export class PlayerController {
       sprinting,
       celebrating: this.celebrateTimer > 0,
       waving: this.waveTimer > 0,
+      duoPose: activeDuoPose,
       oarPhase: this.oarPhase,
       fishBite: this.fishPhase === 'bite',
       pedalAngle: this.pedalAngle,
@@ -1576,7 +1844,7 @@ export class PlayerController {
     const nearBike = Boolean(nearBikeObj);
 
     let locationName = '龙湖南岸绿道';
-    if (this.activity === 'swim' || this.activity === 'row' || this.activity === 'ferry' || this.activity === 'ride_dragon') {
+    if (this.activity === 'swim' || this.activity === 'row' || this.activity === 'boat_passenger' || this.activity === 'ferry' || this.activity === 'ride_dragon') {
       locationName = '龙湖水域';
     } else if (onIsl) {
       locationName = '生态湖心岛';
@@ -1597,16 +1865,52 @@ export class PlayerController {
       } else {
         actions.push({ id: 'pull_fish', keyHint: 'F', label: '收竿结束钓鱼' });
       }
+    } else if (this.activity === 'boat_passenger') {
+      actions.push(
+        { id: 'boost_coop_boat', keyHint: 'Space', label: `⚡ 与「${this.coopCaptainName}」同心加速`, highlight: true },
+        { id: 'disembark', keyHint: 'F', label: '离开好友游船' }
+      );
     } else if (this.activity === 'row' || this.activity === 'ferry' || this.activity === 'ride_dragon') {
       actions.push({ id: 'disembark', keyHint: 'F', label: getShoreSignedDistance(px, pz) > -9.0 ? '靠岸下船' : '跳入湖中' });
     } else {
-      if (this.nearestPeer && this.nearestPeer.dist <= 6.8) {
+      if (this.holdingLeaderId) {
+        actions.push({
+          id: 'release_hand',
+          keyHint: 'X',
+          label: `✋ 松开「${this.holdingLeaderName}」的手`,
+          highlight: true,
+        });
+      }
+      if (this.nearestPeer && this.nearestPeer.act === 'row' && this.nearestPeer.dist <= 13.5) {
+        actions.push({
+          id: 'board_coop_boat',
+          keyHint: 'F',
+          label: `🦆 登上「${this.nearestPeer.name}」的游船同乘`,
+          highlight: true,
+        });
+      } else if (this.nearestPeer && this.nearestPeer.dist <= 6.8) {
         actions.push({
           id: 'highfive',
           keyHint: 'V',
           label: `🤝 与「${this.nearestPeer.name}」击掌`,
           highlight: true,
         });
+        if (!this.holdingLeaderId) {
+          actions.push({
+            id: 'hold_hand',
+            keyHint: 'X',
+            label: `🫶 牵手跟跑`,
+            highlight: true,
+          });
+        }
+        if (this.activity === 'run') {
+          actions.push({
+            id: 'duo_pose',
+            keyHint: 'Z',
+            label: `💞 双人合拍`,
+            highlight: true,
+          });
+        }
       }
       if (this.activity === 'run') {
         const catchable = this.cicadaHunt.getNearestCatchable(this.position, this.yaw);

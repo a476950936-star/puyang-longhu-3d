@@ -26,9 +26,12 @@ export type HeroAnimState =
   | 'bike'
   | 'drone'
   | 'row'
+  | 'boat_passenger'
   | 'ferry'
   | 'ride_dragon'
   | 'fish';
+
+export type HeroDuoPose = 'none' | 'heart_left' | 'heart_right' | 'peace' | 'holding_left' | 'holding_right';
 
 export interface HeroPalette {
   yoke: string;
@@ -43,6 +46,7 @@ export interface HeroPoseParams {
   sprinting: boolean;
   celebrating: boolean;
   waving?: boolean;
+  duoPose?: HeroDuoPose;
   oarPhase: number;
   fishBite: boolean;
   pedalAngle: number;
@@ -926,6 +930,7 @@ export class HeroCharacter {
       sprinting,
       celebrating,
       waving,
+      duoPose = 'none',
       oarPhase,
       fishBite,
       pedalAngle,
@@ -1073,11 +1078,11 @@ export class HeroCharacter {
       return;
     }
 
-    if (state === 'row' || state === 'ferry' || state === 'ride_dragon') {
+    if (state === 'row' || state === 'boat_passenger' || state === 'ferry' || state === 'ride_dragon') {
       this.bodyPivot.rotation.set(0, 0, 0);
       this.bodyPivot.position.set(0, -0.16, 0);
       this.headPivot.rotation.set(0, 0, 0);
-      const rowOsc = state === 'row' ? Math.sin(oarPhase) * 0.34 : 0;
+      const rowOsc = state === 'row' || state === 'boat_passenger' ? Math.sin(oarPhase) * 0.34 : 0;
       this.armL.rotation.set(-0.62 + rowOsc, 0, 0.08);
       this.armR.rotation.set(-0.62 + rowOsc, 0, -0.08);
       this.forearmL.rotation.set(-0.45, 0, 0);
@@ -1118,6 +1123,46 @@ export class HeroCharacter {
     this.shinL.rotation.set(isMoving ? Math.max(0, -Math.sin(walkPhase + 0.5)) * 0.72 : 0.04, 0, 0);
     this.shinR.rotation.set(isMoving ? Math.max(0, Math.sin(walkPhase + 0.5)) * 0.72 : 0.04, 0, 0);
 
+    if (duoPose === 'heart_left' || duoPose === 'heart_right') {
+      // 双人合拍拼大爱心：左伴侣举左臂向右弯弧、右伴侣举右臂向左弯弧，另一只手轻叉腰歪头
+      const isLeft = duoPose === 'heart_left';
+      this.bodyPivot.rotation.set(0, 0, isLeft ? -0.06 : 0.06);
+      this.bodyPivot.position.set(0, Math.sin(elapsed * 3.0) * 0.025, 0);
+      this.headPivot.rotation.set(-0.08, 0, isLeft ? -0.16 : 0.16);
+      this.legL.rotation.set(0, 0, -0.06);
+      this.legR.rotation.set(0, 0, 0.06);
+      this.shinL.rotation.set(0.05, 0, 0);
+      this.shinR.rotation.set(0.05, 0, 0);
+      if (isLeft) {
+        this.armL.rotation.set(-0.12, 0, -2.55);
+        this.forearmL.rotation.set(-0.15, 0, -0.82);
+        this.armR.rotation.set(-0.25, 0, 0.52);
+        this.forearmR.rotation.set(-0.65, 0, -0.58);
+      } else {
+        this.armR.rotation.set(-0.12, 0, 2.55);
+        this.forearmR.rotation.set(-0.15, 0, 0.82);
+        this.armL.rotation.set(-0.25, 0, -0.52);
+        this.forearmL.rotation.set(-0.65, 0, 0.58);
+      }
+      return;
+    }
+
+    if (duoPose === 'peace') {
+      // 双人一起比耶合拍：俏皮歪头 + 高举右手轻摆 + 左手微扬
+      this.bodyPivot.rotation.set(-0.04, 0, Math.sin(elapsed * 2.5) * 0.04);
+      this.bodyPivot.position.set(0, Math.abs(Math.sin(elapsed * 3.2)) * 0.035, 0);
+      this.headPivot.rotation.set(-0.06, 0, 0.14);
+      this.legL.rotation.set(-0.08, 0, -0.1);
+      this.legR.rotation.set(0.1, 0, 0.1);
+      this.shinL.rotation.set(0.1, 0, 0);
+      this.shinR.rotation.set(0.18, 0, 0);
+      this.armR.rotation.set(-2.45, 0, -0.26 + Math.sin(elapsed * 6) * 0.08);
+      this.forearmR.rotation.set(-0.32, 0, 0);
+      this.armL.rotation.set(-0.42, 0, -0.45);
+      this.forearmL.rotation.set(-0.48, 0, 0);
+      return;
+    }
+
     if (celebrating) {
       this.armL.rotation.set(-2.35 + Math.sin(elapsed * 10) * 0.25, 0, 0.2);
       this.armR.rotation.set(-2.35 - Math.sin(elapsed * 10) * 0.25, 0, -0.2);
@@ -1128,6 +1173,20 @@ export class HeroCharacter {
       this.forearmL.rotation.set(isMoving ? -0.32 : -0.18, 0, 0);
       this.armR.rotation.set(-2.25, 0, -0.32 + Math.sin(elapsed * 12) * 0.24);
       this.forearmR.rotation.set(-0.35 + Math.sin(elapsed * 12) * 0.18, 0, 0);
+    } else if (duoPose === 'holding_left' || duoPose === 'holding_right') {
+      // 牵手漫步：内侧手稳稳伸向身旁好友，外侧手自然摆动
+      const holdLeft = duoPose === 'holding_left';
+      if (holdLeft) {
+        this.armL.rotation.set(-0.36, 0, -0.58);
+        this.forearmL.rotation.set(-0.22, 0, 0);
+        this.armR.rotation.set(isMoving ? swing * 0.78 : -0.12, 0, -0.06);
+        this.forearmR.rotation.set(isMoving ? -0.36 : -0.28, 0, 0);
+      } else {
+        this.armR.rotation.set(-0.36, 0, 0.58);
+        this.forearmR.rotation.set(-0.22, 0, 0);
+        this.armL.rotation.set(-swing * 0.78, 0, 0.06);
+        this.forearmL.rotation.set(isMoving ? -0.32 : -0.18, 0, 0);
+      }
     } else {
       this.armL.rotation.set(-swing * 0.78, 0, 0.06);
       this.armR.rotation.set(isMoving ? swing * 0.78 : -0.12, 0, -0.06);

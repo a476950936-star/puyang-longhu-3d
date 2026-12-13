@@ -22,12 +22,17 @@ export interface MultiplayerPanelCallbacks {
   onWarpToPeer: (peerId: string) => void;
   onWarpToPoint: (x: number, z: number, label: string) => void;
   onHighFivePeerById: (peerId: string) => void;
+  onHoldHandById: (peerId: string) => void;
+  onDuoPoseById: (peerId: string) => void;
+  onBoardCoopBoatById: (peerId: string) => void;
+  onSyncEnvToRoom: () => void;
   onTriggerRally: () => void;
   onTriggerCountdownFireworks: () => void;
   onCapturePostcard: () => void;
   onOpenWardrobe: () => void;
   getSelfStats: () => { fc: number; cc: number; hf: number };
   getSelfWorldPos: () => THREE.Vector3;
+  getLatestSnapshot?: () => MultiplayerSnapshot;
 }
 
 const ACT_SHORT_LABELS: Record<HeroAnimState, string> = {
@@ -37,6 +42,7 @@ const ACT_SHORT_LABELS: Record<HeroAnimState, string> = {
   bike: '骑共享单车',
   drone: '放飞无人机',
   row: '开船游湖',
+  boat_passenger: '双人同乘游船',
   ferry: '乘摆渡船',
   ride_dragon: '乘游龙竹筏',
   fish: '湖边垂钓',
@@ -78,6 +84,10 @@ export class MultiplayerPanel {
   private readonly rallyTextEl: HTMLSpanElement;
   private rallyTarget: { x: number; z: number; label: string } | null = null;
   private rallyHideTimer: number | null = null;
+
+  private readonly poseBanner: HTMLDivElement;
+  private readonly poseTextEl: HTMLSpanElement;
+  private poseHideTimer: number | null = null;
 
   private readonly countdownOverlay: HTMLDivElement;
   private readonly countdownNumEl: HTMLDivElement;
@@ -275,6 +285,31 @@ export class MultiplayerPanel {
     this.rallyBanner.append(this.rallyTextEl, rallyGoBtn, rallyCloseBtn);
     parent.appendChild(this.rallyBanner);
 
+    // 3b-2. 双人合拍定格快捷拍照横幅
+    this.poseBanner = document.createElement('div');
+    this.poseBanner.className = 'mp-rally-banner mp-pose-banner';
+    this.poseBanner.hidden = true;
+    this.poseTextEl = document.createElement('span');
+    this.poseTextEl.className = 'mp-rally-text';
+    const posePhotoBtn = document.createElement('button');
+    posePhotoBtn.type = 'button';
+    posePhotoBtn.className = 'mp-warp-btn';
+    posePhotoBtn.textContent = '📸 定格拍明信片';
+    posePhotoBtn.addEventListener('click', () => {
+      this.poseBanner.hidden = true;
+      this.callbacks.onCapturePostcard();
+    });
+    const poseCloseBtn = document.createElement('button');
+    poseCloseBtn.type = 'button';
+    poseCloseBtn.className = 'mp-rally-close';
+    poseCloseBtn.setAttribute('aria-label', '关闭合拍提示');
+    poseCloseBtn.textContent = '×';
+    poseCloseBtn.addEventListener('click', () => {
+      this.poseBanner.hidden = true;
+    });
+    this.poseBanner.append(this.poseTextEl, posePhotoBtn, poseCloseBtn);
+    parent.appendChild(this.poseBanner);
+
     // 3c. 全房同步烟花倒计时中央动效
     this.countdownOverlay = document.createElement('div');
     this.countdownOverlay.className = 'mp-countdown-overlay';
@@ -456,7 +491,16 @@ export class MultiplayerPanel {
     this.copyInviteBtn.textContent = '📋 复制联机邀请链接（发给好友即刻同游）';
     this.copyInviteBtn.addEventListener('click', () => void this.copyInvite());
 
-    roomSec.append(roomLabel, roomPresetRow, customRoomRow, this.copyInviteBtn);
+    const envSyncBtn = document.createElement('button');
+    envSyncBtn.type = 'button';
+    envSyncBtn.className = 'mp-chip-btn';
+    envSyncBtn.textContent = '🌤 同步当前昼夜/四季/天气给全房（个人仍可随时自调）';
+    envSyncBtn.addEventListener('click', () => {
+      this.closeDialog();
+      this.callbacks.onSyncEnvToRoom();
+    });
+
+    roomSec.append(roomLabel, roomPresetRow, customRoomRow, this.copyInviteBtn, envSyncBtn);
 
     // 在线玩家列表
     const peersSec = document.createElement('div');
@@ -475,7 +519,8 @@ export class MultiplayerPanel {
 
   public openDialog(): void {
     if (!this.dialog.open) {
-      if (this.lastSnap) this.syncSnapshot(this.lastSnap);
+      const fresh = this.callbacks.getLatestSnapshot?.() ?? this.lastSnap;
+      if (fresh) this.syncSnapshot(fresh);
       this.dialog.showModal();
     }
   }
@@ -518,6 +563,15 @@ export class MultiplayerPanel {
     this.rallyHideTimer = window.setTimeout(() => {
       this.rallyBanner.hidden = true;
     }, 16000);
+  }
+
+  public showDuoPoseBanner(text: string): void {
+    this.poseTextEl.textContent = text;
+    this.poseBanner.hidden = false;
+    if (this.poseHideTimer !== null) window.clearTimeout(this.poseHideTimer);
+    this.poseHideTimer = window.setTimeout(() => {
+      this.poseBanner.hidden = true;
+    }, 7000);
   }
 
   public runFireworkCountdown(senderName: string, placeName: string, onFire: () => void): void {
@@ -635,6 +689,7 @@ export class MultiplayerPanel {
       name: string;
       colorIdx: number;
       isSelf: boolean;
+      act: HeroAnimState;
       actLabel: string;
       dist: number;
       fc: number;
@@ -649,6 +704,7 @@ export class MultiplayerPanel {
         name: snap.selfName,
         colorIdx: snap.selfColorIdx,
         isSelf: true,
+        act: 'idle',
         actLabel: '当前房内',
         dist: 0,
         fc: selfStats.fc,
@@ -661,6 +717,7 @@ export class MultiplayerPanel {
         name: peer.name,
         colorIdx: peer.colorIdx,
         isSelf: false,
+        act: peer.act,
         actLabel: ACT_SHORT_LABELS[peer.act] ?? '游览',
         dist: Math.round(Math.hypot(peer.x - selfPos.x, peer.z - selfPos.z)),
         fc: peer.fc ?? 0,
@@ -708,10 +765,31 @@ export class MultiplayerPanel {
         hfBtn.type = 'button';
         hfBtn.className = 'mp-hf-btn';
         hfBtn.textContent = '🤝';
-        hfBtn.title = `向 ${entry.name} 隔空击掌欢呼`;
+        hfBtn.title = `与 ${entry.name} 击掌欢呼`;
         hfBtn.addEventListener('click', () => {
           this.closeDialog();
           this.callbacks.onHighFivePeerById(entry.id);
+        });
+
+        const holdBtn = document.createElement('button');
+        holdBtn.type = 'button';
+        holdBtn.className = 'mp-hf-btn';
+        holdBtn.textContent = entry.act === 'row' ? '🦆' : '🫶';
+        holdBtn.title = entry.act === 'row' ? `登上 ${entry.name} 的游船同乘` : `与 ${entry.name} 牵手跟跑`;
+        holdBtn.addEventListener('click', () => {
+          this.closeDialog();
+          if (entry.act === 'row') this.callbacks.onBoardCoopBoatById(entry.id);
+          else this.callbacks.onHoldHandById(entry.id);
+        });
+
+        const poseBtn = document.createElement('button');
+        poseBtn.type = 'button';
+        poseBtn.className = 'mp-hf-btn';
+        poseBtn.textContent = '💞';
+        poseBtn.title = `与 ${entry.name} 双人拼爱心合拍`;
+        poseBtn.addEventListener('click', () => {
+          this.closeDialog();
+          this.callbacks.onDuoPoseById(entry.id);
         });
 
         const warpBtn = document.createElement('button');
@@ -723,7 +801,7 @@ export class MultiplayerPanel {
           this.callbacks.onWarpToPeer(entry.id);
         });
 
-        btnWrap.append(hfBtn, warpBtn);
+        btnWrap.append(hfBtn, holdBtn, poseBtn, warpBtn);
         row.appendChild(btnWrap);
       }
       this.peerListEl.appendChild(row);

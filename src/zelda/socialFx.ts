@@ -80,6 +80,12 @@ export class SocialFxSystem {
   private burstCursor = 0;
 
   private readonly rally: RallyBeaconSlot;
+  private readonly handLinkBeam: THREE.Mesh;
+  private readonly handLinkMat: THREE.MeshBasicMaterial;
+  private readonly handLinkOrb: THREE.Mesh;
+  private readonly tmpMid = new THREE.Vector3();
+  private readonly tmpDir = new THREE.Vector3();
+  private readonly upAxis = new THREE.Vector3(0, 1, 0);
 
   constructor() {
     const ringGeo = new THREE.RingGeometry(0.45, 0.72, 28);
@@ -207,6 +213,35 @@ export class SocialFxSystem {
       rippleMats,
       ripples,
     };
+
+    // 《光遇》式暖金牵手光带 + 中点闪烁小光星
+    this.handLinkMat = new THREE.MeshBasicMaterial({
+      color: '#ffe08a',
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.handLinkBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.0, 10), this.handLinkMat);
+    this.handLinkBeam.visible = false;
+    this.handLinkBeam.layers.set(1);
+    this.handLinkBeam.renderOrder = 35;
+
+    this.handLinkOrb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.11, 12, 10),
+      new THREE.MeshBasicMaterial({
+        color: '#fff6d8',
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    this.handLinkOrb.visible = false;
+    this.handLinkOrb.layers.set(1);
+    this.handLinkOrb.renderOrder = 36;
+    this.group.add(this.handLinkBeam, this.handLinkOrb);
+    this.aoSkipObjects.push(this.handLinkBeam, this.handLinkOrb);
   }
 
   public spawnHighFiveBurst(pos: THREE.Vector3): void {
@@ -220,6 +255,7 @@ export class SocialFxSystem {
     slot.ringMesh.position.set(pos.x, pos.y + 0.16, pos.z);
     slot.ringMesh.scale.setScalar(0.5);
     slot.ringMesh.visible = true;
+    slot.ringMat.color.set('#ffd875');
     slot.ringMat.opacity = 0.92;
 
     const baseOffset = slotIdx * PARTICLES_PER_BURST;
@@ -250,6 +286,79 @@ export class SocialFxSystem {
     }
     (this.particleGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     (this.particleGeo.attributes.color as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  public spawnDuoHeartBurst(pos: THREE.Vector3): void {
+    this.spawnHighFiveBurst(pos);
+    // 在两人头顶上方额外绽放一颗暖粉爱心粒子环
+    const slotIdx = this.burstCursor;
+    this.burstCursor = (this.burstCursor + 1) % MAX_BURSTS;
+    const slot = this.bursts[slotIdx];
+    slot.active = true;
+    slot.age = 0;
+    slot.life = 2.1;
+    slot.origin.set(pos.x, pos.y + 1.9, pos.z);
+    slot.ringMesh.position.set(pos.x, pos.y + 1.9, pos.z);
+    slot.ringMesh.scale.setScalar(0.35);
+    slot.ringMesh.visible = true;
+    slot.ringMat.color.set('#ff8bb5');
+    slot.ringMat.opacity = 0.9;
+
+    const baseOffset = slotIdx * PARTICLES_PER_BURST;
+    for (let i = 0; i < PARTICLES_PER_BURST; i++) {
+      const idx = baseOffset + i;
+      const t = (i / PARTICLES_PER_BURST) * Math.PI * 2;
+      // 参数方程心形轮廓
+      const hx = 16 * Math.pow(Math.sin(t), 3) * 0.085;
+      const hy = (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) * 0.085;
+      this.pPos[idx * 3] = pos.x + hx * 0.35;
+      this.pPos[idx * 3 + 1] = pos.y + 2.35 + hy * 0.35;
+      this.pPos[idx * 3 + 2] = pos.z + (Math.random() - 0.5) * 0.2;
+
+      this.pVel[idx * 3] = hx * 0.85;
+      this.pVel[idx * 3 + 1] = 1.65 + hy * 0.85;
+      this.pVel[idx * 3 + 2] = (Math.random() - 0.5) * 0.5;
+
+      this.pBaseCol[idx * 3] = 1.0;
+      this.pBaseCol[idx * 3 + 1] = i % 2 === 0 ? 0.52 : 0.82;
+      this.pBaseCol[idx * 3 + 2] = i % 2 === 0 ? 0.74 : 0.92;
+      this.pCol[idx * 3] = this.pBaseCol[idx * 3];
+      this.pCol[idx * 3 + 1] = this.pBaseCol[idx * 3 + 1];
+      this.pCol[idx * 3 + 2] = this.pBaseCol[idx * 3 + 2];
+      this.pAge[idx] = 0;
+      this.pLife[idx] = 1.55 + Math.random() * 0.45;
+    }
+    (this.particleGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    (this.particleGeo.attributes.color as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  public updateHandLink(active: boolean, posA: THREE.Vector3 | null, posB: THREE.Vector3 | null, elapsed: number): void {
+    if (!active || !posA || !posB) {
+      this.handLinkBeam.visible = false;
+      this.handLinkOrb.visible = false;
+      return;
+    }
+    this.tmpDir.set(posB.x - posA.x, posB.y - posA.y, posB.z - posA.z);
+    const len = this.tmpDir.length();
+    if (len < 0.05 || len > 16) {
+      this.handLinkBeam.visible = false;
+      this.handLinkOrb.visible = false;
+      return;
+    }
+    this.tmpMid.set(
+      (posA.x + posB.x) * 0.5,
+      (posA.y + posB.y) * 0.5 + 1.02 + Math.sin(elapsed * 4.5) * 0.04,
+      (posA.z + posB.z) * 0.5
+    );
+    this.handLinkBeam.visible = true;
+    this.handLinkBeam.position.copy(this.tmpMid);
+    this.handLinkBeam.scale.set(1, len, 1);
+    this.handLinkBeam.quaternion.setFromUnitVectors(this.upAxis, this.tmpDir.normalize());
+    this.handLinkMat.opacity = 0.62 + 0.22 * Math.sin(elapsed * 5.2);
+
+    this.handLinkOrb.visible = true;
+    this.handLinkOrb.position.copy(this.tmpMid);
+    this.handLinkOrb.scale.setScalar(0.85 + 0.28 * Math.sin(elapsed * 6.4));
   }
 
   public spawnRallyBeacon(pos: THREE.Vector3): void {

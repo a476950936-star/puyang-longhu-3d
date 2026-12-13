@@ -312,6 +312,38 @@ function bootstrap(): void {
       multiplayer.sendEvent({ kind: 'catch', category: 'fish', name: fish.name, rarity: fish.rarity });
       multiplayer.pushSystemFeed(`🎣 我钓到了【${fish.rarity}】${fish.name}！`);
     },
+    onToggleHoldHand(peer) {
+      if (!peer) {
+        releaseLocalHoldHand();
+      } else {
+        startLocalHoldHand(peer.id, peer.name);
+      }
+    },
+    onTriggerDuoPose(peer) {
+      executeLocalDuoPose(peer.id, peer.name);
+    },
+    onBoardCoopBoat(peer) {
+      boardLocalCoopBoat(peer.id, peer.name);
+    },
+    onLeaveCoopBoat(captainId) {
+      const snap = multiplayer.getSnapshot();
+      const cap = snap.peers.find((p) => p.id === captainId);
+      multiplayer.sendEvent({
+        kind: 'boat_coop',
+        captainId,
+        captainName: cap?.name ?? '好友',
+        passengerId: multiplayer.selfId,
+        passengerName: snap.selfName,
+        active: false,
+      });
+      multiplayer.pushSystemFeed(`⚓ 我离开了「${cap?.name ?? '好友'}」的游船`);
+    },
+    onBoostCoopBoat(captainId) {
+      const snap = multiplayer.getSnapshot();
+      multiplayer.sendEvent({ kind: 'boat_boost', captainId, boosterName: snap.selfName });
+      multiplayerPanel.showSelfBubble('⚡ 同心加速！', 2200);
+      playHud.showNotice('⚡ 双人同心踩踏板，游船加速前进！');
+    },
   });
 
   function toggleFlashlightHunt(forceOn?: boolean): void {
@@ -697,6 +729,132 @@ function bootstrap(): void {
     playHud.sync(longhuScene.player.getSnapshot());
   }
 
+  let duoPoseToggle: 'heart' | 'peace' = 'heart';
+  const tmpPeerPos = new THREE.Vector3();
+
+  function startLocalHoldHand(leaderId: string, leaderName: string): void {
+    if (!playMode) setPlayMode(true);
+    if (droneMode) setDroneMode(false);
+    const snap = multiplayer.getSnapshot();
+    const prevLeader = longhuScene.player.getHoldingLeaderId();
+    if (prevLeader && prevLeader !== leaderId) {
+      longhuScene.remotePlayers.setPeerHandHold(prevLeader, 'none');
+    }
+    longhuScene.player.setHoldingLeader(leaderId, leaderName);
+    longhuScene.remotePlayers.setPeerHandHold(leaderId, 'holding_right');
+    ambientAudio.playHighFiveChime();
+    multiplayer.sendEvent({
+      kind: 'hold_hand',
+      leaderId,
+      leaderName,
+      followerId: multiplayer.selfId,
+      followerName: snap.selfName,
+      active: true,
+    });
+    multiplayer.pushSystemFeed(`🫶 我牵起了「${leaderName}」的手，一起漫游龙湖！`);
+    multiplayerPanel.showSelfBubble(`🫶 与 ${leaderName} 牵手漫步`, 3600);
+    playHud.showNotice(`🫶 已与「${leaderName}」牵手跟跑（按任意方向键或 X 随时松手）`);
+  }
+
+  function releaseLocalHoldHand(): void {
+    const leaderId = longhuScene.player.getHoldingLeaderId();
+    if (!leaderId) return;
+    const snap = multiplayer.getSnapshot();
+    const leader = snap.peers.find((p) => p.id === leaderId);
+    longhuScene.player.setHoldingLeader(null);
+    longhuScene.remotePlayers.setPeerHandHold(leaderId, 'none');
+    multiplayer.sendEvent({
+      kind: 'hold_hand',
+      leaderId,
+      leaderName: leader?.name ?? '好友',
+      followerId: multiplayer.selfId,
+      followerName: snap.selfName,
+      active: false,
+    });
+    multiplayer.pushSystemFeed(`✋ 我松开了「${leader?.name ?? '好友'}」的手`);
+    playHud.showNotice('✋ 已松开牵手，恢复自由行走');
+  }
+
+  function boardLocalCoopBoat(captainId: string, captainName: string): void {
+    if (!playMode) setPlayMode(true);
+    if (droneMode) setDroneMode(false);
+    const snap = multiplayer.getSnapshot();
+    longhuScene.player.enterCoopBoatPassenger(captainId, captainName);
+    snapThirdPersonCamera(14.5, 6.2);
+    syncAllDockModes();
+    playHud.sync(longhuScene.player.getSnapshot());
+    multiplayer.sendEvent({
+      kind: 'boat_coop',
+      captainId,
+      captainName,
+      passengerId: multiplayer.selfId,
+      passengerName: snap.selfName,
+      active: true,
+    });
+    multiplayer.pushSystemFeed(`🦆 我登上了「${captainName}」的游船坐副驾同游！`);
+    multiplayerPanel.showSelfBubble(`🦆 和 ${captainName} 同乘游船！`, 3600);
+    playHud.showNotice(`🦆 已登上「${captainName}」的游船！按 Space/W 可双人同心加速，按 F 下船`);
+  }
+
+  function executeLocalDuoPose(partnerId: string, partnerName: string): void {
+    if (!playMode) setPlayMode(true);
+    if (droneMode) setDroneMode(false);
+    const snap = multiplayer.getSnapshot();
+    const tr = longhuScene.remotePlayers.getPeerTransform(partnerId, tmpPeerPos);
+    const peer = snap.peers.find((p) => p.id === partnerId);
+    const px = tr?.pos.x ?? peer?.x ?? longhuScene.player.position.x;
+    const py = tr?.pos.y ?? peer?.y ?? longhuScene.player.position.y;
+    const pz = tr?.pos.z ?? peer?.z ?? longhuScene.player.position.z;
+
+    const pose = duoPoseToggle;
+    duoPoseToggle = duoPoseToggle === 'heart' ? 'peace' : 'heart';
+
+    // 面向南 (+Z) 或当前相机前向并肩站立合拍，相距 1.04m
+    const faceYaw = Math.atan2(camera.position.x - px, camera.position.z - pz);
+    const sideRightX = Math.cos(faceYaw);
+    const sideRightZ = -Math.sin(faceYaw);
+    const mySnapPos = new THREE.Vector3(px - sideRightX * 0.96, py, pz - sideRightZ * 0.96);
+
+    longhuScene.player.startDuoPose(pose === 'heart' ? 'heart_left' : 'peace', faceYaw, mySnapPos);
+    longhuScene.remotePlayers.triggerPeerDuoPose(partnerId, pose === 'heart' ? 'heart_right' : 'peace', 6.8);
+
+    tmpFxPos.set((mySnapPos.x + px) * 0.5, py, (mySnapPos.z + pz) * 0.5);
+    longhuScene.socialFx.spawnDuoHeartBurst(tmpFxPos);
+    ambientAudio.playHighFiveChime();
+    const label = pose === 'heart' ? '💞 双人拼大爱心' : '✌️ 双人一起比耶';
+    multiplayer.sendEvent({
+      kind: 'duo_pose',
+      partnerId,
+      partnerName,
+      pose,
+      x: px,
+      y: py,
+      z: pz,
+      yaw: faceYaw,
+    });
+    multiplayer.pushSystemFeed(`${label}！我与「${partnerName}」正在湖畔合拍！`);
+    multiplayerPanel.showSelfBubble(label, 5200);
+    longhuScene.remotePlayers.setPeerChat(partnerId, label);
+    multiplayerPanel.showDuoPoseBanner(`${label} 定格中（6s）— 趁现在拍张明信片吧！`);
+    syncAllDockModes();
+    playHud.sync(longhuScene.player.getSnapshot());
+  }
+
+  function syncCurrentEnvToRoom(): void {
+    const seasonVal = Math.round(seasonSystem.getTargetValue());
+    const seasonNames = ['春', '夏', '秋', '冬'];
+    const sName = seasonNames[Math.max(0, Math.min(3, seasonVal))] ?? '夏';
+    const wName = rainEnabled ? (seasonVal >= 3 ? '雪景' : '雨景') : '晴朗';
+    multiplayer.sendEvent({
+      kind: 'env_sync',
+      hours: Math.round(currentHours * 20) / 20,
+      season: seasonVal,
+      rain: rainEnabled,
+    });
+    multiplayer.pushSystemFeed(`🌤 我已将当前天色【${sName}季 · ${formatHoursLabel(currentHours)} · ${wName}】同步给全房`);
+    playHud.showNotice(`🌤 已将当前天色同步给全房旅人（每个人之后仍可自由调节）`);
+  }
+
   const multiplayer: MultiplayerClient = new MultiplayerClient(params.get('room'), {
     onPeerState(peer, isNew) {
       longhuScene.remotePlayers.syncPeerState(peer);
@@ -706,6 +864,15 @@ function bootstrap(): void {
       }
     },
     onPeerLeave(peerId) {
+      if (longhuScene.player.getHoldingLeaderId() === peerId) {
+        longhuScene.player.setHoldingLeader(null);
+      }
+      if (longhuScene.player.getHoldingFollowerId() === peerId) {
+        longhuScene.player.setHoldingFollower(null);
+      }
+      if (longhuScene.player.getCoopCaptainId() === peerId) {
+        longhuScene.player.leaveCoopBoatPassenger();
+      }
       longhuScene.remotePlayers.removePeer(peerId);
       refreshAoSkipObjects();
     },
@@ -781,6 +948,81 @@ function bootstrap(): void {
         const verb = ev.category === 'fish' ? '钓到了' : '照到了';
         multiplayer.pushSystemFeed(`${icon} ${peerName} 刚刚${verb}【${ev.rarity}】${ev.name}！`);
         ambientAudio.playSocialPing();
+      } else if (ev.kind === 'hold_hand') {
+        if (ev.leaderId === multiplayer.selfId) {
+          longhuScene.player.setHoldingFollower(ev.active ? ev.followerId : null);
+          longhuScene.remotePlayers.setPeerHandHold(ev.followerId, ev.active ? 'holding_left' : 'none');
+          if (ev.active) {
+            ambientAudio.playHighFiveChime();
+            multiplayerPanel.showSelfBubble(`🫶 牵着 ${ev.followerName} 一起走`, 3800);
+            playHud.showNotice(`🫶「${ev.followerName}」牵起了你的手，带你走哪TA跟哪！`);
+          } else {
+            playHud.showNotice(`✋「${ev.followerName}」松开了牵手`);
+          }
+        } else {
+          longhuScene.remotePlayers.setPeerHandHold(ev.leaderId, ev.active ? 'holding_right' : 'none');
+          longhuScene.remotePlayers.setPeerHandHold(ev.followerId, ev.active ? 'holding_left' : 'none');
+        }
+        multiplayer.pushSystemFeed(
+          ev.active ? `🫶 ${ev.followerName} 与 ${ev.leaderName} 牵手漫步龙湖` : `✋ ${ev.followerName} 松开了牵手`
+        );
+      } else if (ev.kind === 'boat_coop') {
+        if (ev.captainId === multiplayer.selfId) {
+          if (ev.active) {
+            ambientAudio.playHighFiveChime();
+            multiplayerPanel.showSelfBubble(`🦆 ${ev.passengerName} 上了我的船！`, 3600);
+            playHud.showNotice(`🦆「${ev.passengerName}」坐上了你的游船副驾，一起游湖吧！`);
+          } else {
+            playHud.showNotice(`⚓「${ev.passengerName}」离开了你的游船`);
+          }
+        }
+        multiplayer.pushSystemFeed(
+          ev.active
+            ? `🦆 ${ev.passengerName} 登上了 ${ev.captainName} 的游船双人同游`
+            : `⚓ ${ev.passengerName} 离开了 ${ev.captainName} 的游船`
+        );
+      } else if (ev.kind === 'boat_boost') {
+        if (ev.captainId === multiplayer.selfId && longhuScene.player.isDrivingBoat()) {
+          longhuScene.player.applyCoopBoatBoost();
+          multiplayerPanel.showSelfBubble(`⚡ 与 ${ev.boosterName} 同心加速！`, 2400);
+          playHud.showNotice(`⚡「${ev.boosterName}」用力踩踏板，游船双人同心加速！`);
+        }
+      } else if (ev.kind === 'duo_pose') {
+        const label = ev.pose === 'heart' ? '💞 双人拼大爱心' : '✌️ 双人一起比耶';
+        tmpFxPos.set(ev.x, ev.y, ev.z);
+        longhuScene.socialFx.spawnDuoHeartBurst(tmpFxPos);
+        longhuScene.remotePlayers.triggerPeerDuoPose(_peerId, ev.pose === 'heart' ? 'heart_left' : 'peace', 6.8);
+        longhuScene.remotePlayers.setPeerChat(_peerId, label);
+        if (ev.partnerId === multiplayer.selfId) {
+          if (playMode && !wardrobeMode && !coverMode) {
+            longhuScene.player.startDuoPose(ev.pose === 'heart' ? 'heart_right' : 'peace', ev.yaw);
+          }
+          ambientAudio.playHighFiveChime();
+          multiplayerPanel.showSelfBubble(label, 5200);
+          multiplayerPanel.showDuoPoseBanner(`${peerName} 邀你【${label}】— 快拍明信片！`);
+        } else {
+          ambientAudio.playSocialPing();
+        }
+        multiplayer.pushSystemFeed(`${label}！${peerName} 与 ${ev.partnerName} 在湖畔合拍！`);
+      } else if (ev.kind === 'env_sync') {
+        currentHours = THREE.MathUtils.clamp(ev.hours, 0, 24);
+        timePlaying = false;
+        const st = seasonSystem.snap(ev.season);
+        todSystem.setSeason(st);
+        rainEnabled = Boolean(ev.rain);
+        rainSystem.setEnabled(rainEnabled);
+        rainSystem.setWinterFactor(st.weights.winter);
+        todSystem.update(currentHours, true);
+        rightDock.sync({
+          hours: currentHours,
+          timePlaying: false,
+          seasonValue: st.value,
+          rainEnabled,
+        });
+        const sLabel = SEASON_LABELS[st.activeId] ?? '夏';
+        const wLabel = rainEnabled ? (st.activeId === 'winter' ? '雪景' : '雨景') : '晴朗';
+        multiplayer.pushSystemFeed(`🌤 ${peerName} 将全房天色同步为【${sLabel}季 · ${formatHoursLabel(currentHours)} · ${wLabel}】`);
+        if (playMode) playHud.showNotice(`🌤「${peerName}」已同步全房天色（你随时可在右侧自由改回）`);
       }
     },
     onChatFeedUpdated(items) {
@@ -847,6 +1089,31 @@ function bootstrap(): void {
       longhuScene.player.triggerSocialEmote('highfive');
       executeLocalHighFive(peer.id, peer.name, pos?.x ?? peer.x, pos?.y ?? peer.y, pos?.z ?? peer.z);
     },
+    onHoldHandById(peerId) {
+      const snap = multiplayer.getSnapshot();
+      const peer = snap.peers.find((p) => p.id === peerId);
+      if (!peer) return;
+      if (longhuScene.player.getHoldingLeaderId() === peerId) {
+        releaseLocalHoldHand();
+      } else {
+        startLocalHoldHand(peer.id, peer.name);
+      }
+    },
+    onDuoPoseById(peerId) {
+      const snap = multiplayer.getSnapshot();
+      const peer = snap.peers.find((p) => p.id === peerId);
+      if (!peer) return;
+      executeLocalDuoPose(peer.id, peer.name);
+    },
+    onBoardCoopBoatById(peerId) {
+      const snap = multiplayer.getSnapshot();
+      const peer = snap.peers.find((p) => p.id === peerId);
+      if (!peer) return;
+      boardLocalCoopBoat(peer.id, peer.name);
+    },
+    onSyncEnvToRoom() {
+      syncCurrentEnvToRoom();
+    },
     onTriggerRally() {
       triggerLocalRally();
     },
@@ -864,6 +1131,7 @@ function bootstrap(): void {
       return { fc: ps.totalFishCaught, cc: ps.cicadaCount, hf: multiplayer.getHighFiveCount() };
     },
     getSelfWorldPos: () => longhuScene.player.position,
+    getLatestSnapshot: () => multiplayer.getSnapshot(),
   });
 
   const postcardModal = new PostcardModal(appEl, {
@@ -994,6 +1262,10 @@ function bootstrap(): void {
       }
       if (id === 'ferry') longhuScene.player.triggerFerry();
       else if (id === 'highfive') longhuScene.player.triggerHighFive();
+      else if (id === 'hold_hand' || id === 'release_hand') longhuScene.player.triggerToggleHoldHand();
+      else if (id === 'duo_pose') longhuScene.player.triggerDuoPose();
+      else if (id === 'board_coop_boat') longhuScene.player.triggerBoardCoopBoat();
+      else if (id === 'boost_coop_boat') longhuScene.player.triggerCoopBoatBoost();
       else longhuScene.player.triggerPrimaryAction();
       syncAllDockModes();
       playHud.sync(longhuScene.player.getSnapshot());
@@ -1555,8 +1827,37 @@ function bootstrap(): void {
       droneHud.sync(drone.getSnapshot());
     }
 
+    const holdingLeader = longhuScene.player.getHoldingLeaderId();
+    if (holdingLeader) {
+      const tr = longhuScene.remotePlayers.getPeerTransform(holdingLeader, tmpPeerPos);
+      if (tr) {
+        longhuScene.player.syncFollowLeaderPose(tr.pos, tr.yaw, dt);
+      } else {
+        longhuScene.player.setHoldingLeader(null);
+      }
+    }
+
+    const coopCap = longhuScene.player.getCoopCaptainId();
+    if (coopCap) {
+      const tr = longhuScene.remotePlayers.getPeerTransform(coopCap, tmpPeerPos);
+      if (tr && tr.act === 'row') {
+        longhuScene.player.syncCoopBoatPose(tr.pos, tr.yaw, dt);
+      } else {
+        longhuScene.player.leaveCoopBoatPassenger();
+      }
+    }
+
     const playerWake = longhuScene.player.update(dt, elapsed, camera, director.controls.target, todState.nightFactor);
     longhuScene.setPlayerWake(playerWake);
+
+    // 更新《光遇》式暖金牵手光带
+    const handPartnerId = longhuScene.player.getHoldingLeaderId() ?? longhuScene.player.getHoldingFollowerId();
+    if (handPartnerId) {
+      const partnerPos = longhuScene.remotePlayers.getPeerPosition(handPartnerId, tmpPeerPos);
+      longhuScene.socialFx.updateHandLink(Boolean(partnerPos), longhuScene.player.position, partnerPos, elapsed);
+    } else {
+      longhuScene.socialFx.updateHandLink(false, null, null, elapsed);
+    }
 
     if (coverMode) {
       // 封面动态电影环拍龙湖开阔湖面全景（避开南岸住宅楼群，直览波光湖面、游龙、音乐喷泉与北岸天际线）
@@ -1606,8 +1907,17 @@ function bootstrap(): void {
         playMode && mpSnap.peers.length > 0
       );
 
-      // 实时检测 6.8m 内最近好友以弹出 [V] 击掌互动按钮
-      let nearest: { id: string; name: string; dist: number; x: number; y: number; z: number } | null = null;
+      // 实时检测最近在线好友（船旁 13.5m 可上船同乘，步行 6.8m 可击掌/牵手/双人合拍）
+      let nearest: {
+        id: string;
+        name: string;
+        dist: number;
+        x: number;
+        y: number;
+        z: number;
+        yaw: number;
+        act: ReturnType<typeof longhuScene.player.getHeroAnimState>;
+      } | null = null;
       if (playMode && mpSnap.peers.length > 0) {
         const px = longhuScene.player.position.x;
         const pz = longhuScene.player.position.z;
@@ -1615,11 +1925,12 @@ function bootstrap(): void {
           const p = mpSnap.peers[i];
           const d = Math.hypot(p.x - px, p.z - pz);
           if (!nearest || d < nearest.dist) {
-            nearest = { id: p.id, name: p.name, dist: d, x: p.x, y: p.y, z: p.z };
+            nearest = { id: p.id, name: p.name, dist: d, x: p.x, y: p.y, z: p.z, yaw: p.yaw, act: p.act };
           }
         }
       }
-      longhuScene.player.setNearestPeerHint(nearest && nearest.dist <= 6.8 ? nearest : null);
+      const withinRange = nearest && (nearest.act === 'row' ? nearest.dist <= 13.5 : nearest.dist <= 6.8);
+      longhuScene.player.setNearestPeerHint(withinRange ? nearest : null);
     }
     if (playMode) {
       playHud.sync(longhuScene.player.getSnapshot());

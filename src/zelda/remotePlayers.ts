@@ -9,7 +9,7 @@ import {
   BIKE_SADDLE_POS,
 } from './bicycles';
 import { createWhiteSwanBoatMesh, createYellowDuckBoatMesh } from './boats';
-import { HeroCharacter, type HeroAnimState } from './heroModel';
+import { HeroCharacter, type HeroAnimState, type HeroDuoPose } from './heroModel';
 import type { DrivableBoatKind } from './player';
 import { toonMat } from './toon';
 
@@ -60,6 +60,9 @@ interface RemotePeerVisual {
   oarPhase: number;
   waveTimer: number;
   cheerTimer: number;
+  duoPose: HeroDuoPose;
+  duoPoseTimer: number;
+  handHoldSide: 'none' | 'holding_left' | 'holding_right';
   bubbleText: string | null;
   bubbleTimer: number;
   emoteIcon: string | null;
@@ -294,6 +297,9 @@ export class RemotePlayersManager {
       oarPhase: 0,
       waveTimer: 0,
       cheerTimer: 0,
+      duoPose: 'none',
+      duoPoseTimer: 0,
+      handHoldSide: 'none',
       bubbleText: null,
       bubbleTimer: 0,
       emoteIcon: null,
@@ -327,6 +333,25 @@ export class RemotePlayersManager {
     if (!p) return;
     p.bubbleText = message;
     p.bubbleTimer = 5.5;
+  }
+
+  public triggerPeerDuoPose(peerId: string, pose: 'heart_left' | 'heart_right' | 'peace', durationSec = 6.8): void {
+    const p = this.peers.get(peerId);
+    if (!p) return;
+    p.duoPose = pose;
+    p.duoPoseTimer = durationSec;
+  }
+
+  public setPeerHandHold(peerId: string, side: 'none' | 'holding_left' | 'holding_right'): void {
+    const p = this.peers.get(peerId);
+    if (!p) return;
+    p.handHoldSide = side;
+  }
+
+  public getPeerTransform(peerId: string, outPos = new THREE.Vector3()): { pos: THREE.Vector3; yaw: number; act: HeroAnimState } | null {
+    const p = this.peers.get(peerId);
+    if (!p) return null;
+    return { pos: outPos.copy(p.currentPos), yaw: p.currentYaw, act: p.act };
   }
 
   public removePeer(peerId: string): void {
@@ -379,15 +404,16 @@ export class RemotePlayersManager {
 
       const isBike = p.act === 'bike';
       const isBoat = p.act === 'row';
+      const isPassenger = p.act === 'boat_passenger';
       p.bikeVisual.root.visible = isBike;
       p.boatHolder.visible = isBoat;
       p.duckMesh.visible = isBoat && p.boatKind === 'duck';
       p.swanMesh.visible = isBoat && p.boatKind === 'swan';
 
-      p.ringMesh.visible = p.act !== 'swim' && !isBoat;
+      p.ringMesh.visible = p.act !== 'swim' && !isBoat && !isPassenger;
       p.ringMesh.scale.setScalar(1 + Math.sin(elapsed * 3.0) * 0.05);
 
-      const showFlash = p.flashlightOn && !isBike && !isBoat && p.act !== 'swim';
+      const showFlash = p.flashlightOn && !isBike && !isBoat && !isPassenger && p.act !== 'swim';
       p.flashlightTip.visible = showFlash;
       p.flashlightCone.visible = showFlash;
 
@@ -405,6 +431,10 @@ export class RemotePlayersManager {
 
       if (p.waveTimer > 0) p.waveTimer = Math.max(0, p.waveTimer - dt);
       if (p.cheerTimer > 0) p.cheerTimer = Math.max(0, p.cheerTimer - dt);
+      if (p.duoPoseTimer > 0) {
+        p.duoPoseTimer = Math.max(0, p.duoPoseTimer - dt);
+        if (p.duoPoseTimer <= 0) p.duoPose = 'none';
+      }
       if (p.bubbleTimer > 0) {
         p.bubbleTimer = Math.max(0, p.bubbleTimer - dt);
         if (p.bubbleTimer <= 0) p.bubbleText = null;
@@ -417,12 +447,15 @@ export class RemotePlayersManager {
       const animState: HeroAnimState =
         p.act === 'run' || p.act === 'idle' ? (isMoving ? 'run' : 'idle') : p.act;
 
+      const activeDuoPose: HeroDuoPose = p.duoPoseTimer > 0 ? p.duoPose : p.handHoldSide;
+
       p.hero.updatePose(animState, dt, {
         elapsed,
         walkPhase: p.walkPhase,
         sprinting: speed > 8.5,
         celebrating: p.cheerTimer > 0,
         waving: p.waveTimer > 0,
+        duoPose: activeDuoPose,
         oarPhase: p.oarPhase,
         fishBite: false,
         pedalAngle: p.pedalAngle,
