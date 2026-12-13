@@ -30,6 +30,7 @@ export interface PlayHudCallbacks {
   onRecallBoat: () => void;
   onNightFireworkView: () => void;
   onSetNightTime: () => void;
+  onOpenWorldMap: () => void;
   onJoystickMove: (nx: number, ny: number) => void;
   onJump: () => void;
   onBikeBell: () => void;
@@ -87,7 +88,13 @@ export class PlayHud {
       return b;
     };
 
+    const mapChip = mkQuick('🗺 舆图 [M]', '打开濮阳龙湖 3D 俯瞰舆图，一键瞬移全湖地标或好友 (快捷键 M)', () =>
+      callbacks.onOpenWorldMap()
+    );
+    mapChip.classList.add('map-chip');
+
     quickRow.append(
+      mapChip,
       mkQuick('南岸码头', '传送至南岸游船码头', () => callbacks.onTeleport('dock')),
       mkQuick('湖心岛', '传送至生态湖心岛烟花台', () => callbacks.onTeleport('island')),
       mkQuick('召小船', '将游船召回岸边水域', () => callbacks.onRecallBoat()),
@@ -145,7 +152,7 @@ export class PlayHud {
 
     const hintLine = document.createElement('div');
     hintLine.className = 'play-hint-line';
-    hintLine.textContent = 'WASD 移动 · F 互动(单车/船/同乘/游龙/捉蝉) · V 击掌 · X 牵手 · Z 双人合拍 · L 手电 · Y 聊天';
+    hintLine.textContent = 'WASD 移动 · F 互动(单车/船/同乘/游龙/捉蝉) · V 击掌 · X 牵手 · Z 双人合拍 · M 舆图 · Y 聊天';
 
     actionWrap.append(this.contextRow, fwRow, hintLine);
     this.root.appendChild(actionWrap);

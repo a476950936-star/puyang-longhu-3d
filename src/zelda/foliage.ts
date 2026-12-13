@@ -9,6 +9,7 @@ import {
   WEST_WATERFRONT_SPECS,
   getAllUrbanBuildingSpecs,
   getShoreSignedDistance,
+  getSouthPromenadeZ,
   isFlatZone,
   northShoreZ,
   southShoreZ,
@@ -193,8 +194,8 @@ function buildCanopyCoreGeo(centerY: number, radiusX: number, radiusY: number): 
   const center = new THREE.Vector3(0, centerY, 0);
   const v = new THREE.Vector3();
   const n = new THREE.Vector3();
-  const cBot = new THREE.Color('#488a68');
-  const cTop = new THREE.Color('#80c658');
+  const cBot = new THREE.Color('#345f4f');
+  const cTop = new THREE.Color('#649244');
   const tmp = new THREE.Color();
 
   for (let i = 0; i < pos.count; i++) {
@@ -386,10 +387,10 @@ function buildSmoothMossyPebbleGeo(): THREE.BufferGeometry {
 
   const norm = g.attributes.normal as THREE.BufferAttribute;
   const cols = new Float32Array(pos.count * 3);
-  const stoneWarm = new THREE.Color('#9c9b8f');
-  const stoneDeep = new THREE.Color('#6a727a');
-  const mossRich = new THREE.Color('#56983e');
-  const mossLight = new THREE.Color('#7ec24e');
+  const stoneWarm = new THREE.Color('#7f8384');
+  const stoneDeep = new THREE.Color('#4d5768');
+  const mossRich = new THREE.Color('#437032');
+  const mossLight = new THREE.Color('#6a983e');
   const tmp = new THREE.Color();
 
   for (let i = 0; i < pos.count; i++) {
@@ -551,41 +552,206 @@ function createSoftMoteTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createWildflowerTuftTexture(): THREE.CanvasTexture {
-  const size = 128;
+/** 构造风格化 3D 向日葵几何（橄榄绿花茎 + 双叶 + 焦糖褐花盘 + 12 片暖金花瓣，顶点着色单次合批渲染） */
+function buildSunflowerGeo(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const paintPart = (g: THREE.BufferGeometry, hex: string): THREE.BufferGeometry => {
+    const out = prepGeo(g);
+    const col = new THREE.Color(hex);
+    const count = out.attributes.position.count;
+    const arr = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      arr[i * 3] = col.r;
+      arr[i * 3 + 1] = col.g;
+      arr[i * 3 + 2] = col.b;
+    }
+    out.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+    return out;
+  };
+
+  // 花茎（略带自然微弯感）
+  const stem = new THREE.CylinderGeometry(0.022, 0.036, 0.92, 5);
+  stem.translate(0, 0.46, 0);
+  parts.push(paintPart(stem, '#447232'));
+
+  // 两片舒展向日葵叶片
+  for (const [side, ly, rotY] of [
+    [1, 0.34, 0.4],
+    [-1, 0.50, 3.4],
+  ] as const) {
+    const leaf = new THREE.ConeGeometry(0.11, 0.24, 4);
+    leaf.scale(1.0, 1.0, 0.28);
+    leaf.rotateZ(-side * 1.08);
+    leaf.rotateY(rotY);
+    leaf.translate(Math.cos(rotY) * 0.08 * side, ly, Math.sin(rotY) * 0.08);
+    parts.push(paintPart(leaf, '#548438'));
+  }
+
+  // 微微朝向暖阳倾斜的花盘与 12 片金黄花瓣
+  const headTilt = 0.42;
+  const headY = 0.94;
+  const headZ = 0.05;
+
+  const calyx = new THREE.ConeGeometry(0.15, 0.08, 8);
+  calyx.rotateX(-Math.PI * 0.5 + headTilt);
+  calyx.translate(0, headY - 0.01, headZ - 0.03);
+  parts.push(paintPart(calyx, '#3f682d'));
+
+  const disc = new THREE.CylinderGeometry(0.135, 0.14, 0.055, 10);
+  disc.rotateX(Math.PI * 0.5 + headTilt);
+  disc.translate(0, headY, headZ);
+  parts.push(paintPart(disc, '#4f3018'));
+
+  const petalCount = 12;
+  for (let p = 0; p < petalCount; p++) {
+    const ang = (p / petalCount) * Math.PI * 2;
+    const petal = new THREE.ConeGeometry(0.052, 0.175, 4);
+    petal.scale(1.0, 1.0, 0.32);
+    petal.translate(0, 0.17, 0);
+    petal.rotateZ(ang);
+    petal.rotateX(headTilt);
+    petal.translate(0, headY, headZ + 0.01);
+    parts.push(paintPart(petal, p % 2 === 0 ? '#f6c830' : '#eaad24'));
+  }
+
+  return mergeGeometries(parts, false)!;
+}
+
+/** 生成 256×256 空气飘浮蒲公英种子透明羽绒伞贴图（清晰白绒伞冠 + 细梗 + 暖褐小种子） */
+function createDandelionSeedTexture(): THREE.CanvasTexture {
+  const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, size, size);
 
-  ctx.strokeStyle = '#62a83e';
-  ctx.lineWidth = 4;
-  for (const [sx, tx, ty] of [
-    [64, 34, 48],
-    [64, 64, 30],
-    [64, 94, 52],
-  ]) {
+  const cx = size * 0.5;
+  const crownY = 86;
+
+  // 柔和逆光白金羽绒晕圈
+  const aura = ctx.createRadialGradient(cx, crownY, 8, cx, crownY, 74);
+  aura.addColorStop(0.0, 'rgba(255, 253, 242, 0.92)');
+  aura.addColorStop(0.45, 'rgba(255, 250, 236, 0.44)');
+  aura.addColorStop(0.82, 'rgba(255, 248, 228, 0.14)');
+  aura.addColorStop(1.0, 'rgba(255, 248, 228, 0.0)');
+  ctx.fillStyle = aura;
+  ctx.beginPath();
+  ctx.arc(cx, crownY, 74, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 24 根放射状细白冠毛绒丝（略微上翘呈伞形）
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 24; i++) {
+    const t = i / 23;
+    const ang = -Math.PI * 0.92 + t * Math.PI * 0.84;
+    const len = 46 + (i % 3) * 11;
+    const ex = cx + Math.cos(ang) * len;
+    const ey = crownY + Math.sin(ang) * len * 0.82;
+    ctx.strokeStyle = i % 2 === 0 ? 'rgba(255, 255, 252, 0.96)' : 'rgba(255, 248, 228, 0.78)';
+    ctx.lineWidth = i % 3 === 0 ? 2.4 : 1.6;
     ctx.beginPath();
-    ctx.moveTo(sx, 122);
-    ctx.quadraticCurveTo((sx + tx) * 0.5, 86, tx, ty);
+    ctx.moveTo(cx, crownY + 8);
+    ctx.quadraticCurveTo(cx + Math.cos(ang) * len * 0.45, crownY + Math.sin(ang) * len * 0.25, ex, ey);
     ctx.stroke();
 
-    ctx.fillStyle = '#ffffff';
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * Math.PI * 2;
-      ctx.beginPath();
-      ctx.arc(tx + Math.cos(a) * 10, ty + Math.sin(a) * 10, 8.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.fillStyle = '#ffe252';
+    // 绒丝末端细绒点
+    ctx.fillStyle = 'rgba(255, 255, 250, 0.88)';
     ctx.beginPath();
-    ctx.arc(tx, ty, 5.5, 0, Math.PI * 2);
+    ctx.arc(ex, ey, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 纤细冠柄
+  ctx.strokeStyle = 'rgba(245, 236, 210, 0.92)';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(cx, crownY + 6);
+  ctx.lineTo(cx, 198);
+  ctx.stroke();
+
+  // 底部暖褐小瘦果（种子尖点）
+  ctx.fillStyle = '#c49658';
+  ctx.beginPath();
+  ctx.ellipse(cx, 206, 5.5, 13.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#f6dfb0';
+  ctx.beginPath();
+  ctx.ellipse(cx - 1.5, 203, 2.0, 6.0, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createWildflowerTuftTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  // 底部柔和草叶丛托底
+  ctx.lineCap = 'round';
+  for (const [bx, tx, ty, w] of [
+    [128, 62, 168, 7],
+    [128, 92, 152, 6],
+    [128, 166, 150, 6],
+    [128, 196, 170, 7],
+  ]) {
+    ctx.strokeStyle = '#3d6d30';
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    ctx.moveTo(bx, 248);
+    ctx.quadraticCurveTo((bx + tx) * 0.5, 204, tx, ty);
+    ctx.stroke();
+  }
+
+  // 5 枝高低错落的绘本风多瓣野花（中心 1 朵主花 + 4 朵伴花）
+  const blooms: Array<[number, number, number, number]> = [
+    [128, 52, 108, 22],
+    [128, 128, 68, 28],
+    [128, 202, 114, 21],
+    [128, 86, 146, 17],
+    [128, 172, 144, 18],
+  ];
+  for (const [sx, tx, ty, rad] of blooms) {
+    ctx.strokeStyle = '#4e7f34';
+    ctx.lineWidth = 5.5;
+    ctx.beginPath();
+    ctx.moveTo(sx, 246);
+    ctx.quadraticCurveTo((sx + tx) * 0.52, (246 + ty) * 0.52, tx, ty);
+    ctx.stroke();
+
+    // 6 片略带层次阴暗的花瓣（保留白色供 instanceColor 染色）
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.25;
+      ctx.save();
+      ctx.translate(tx + Math.cos(a) * rad * 0.58, ty + Math.sin(a) * rad * 0.58);
+      ctx.rotate(a);
+      ctx.fillStyle = i % 2 === 0 ? '#ffffff' : '#f2efe6';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rad * 0.52, rad * 0.34, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    // 暖金花蕊中心
+    ctx.fillStyle = '#e8a824';
+    ctx.beginPath();
+    ctx.arc(tx, ty, rad * 0.30, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fff0a0';
+    ctx.beginPath();
+    ctx.arc(tx - rad * 0.08, ty - rad * 0.08, rad * 0.14, 0, Math.PI * 2);
     ctx.fill();
   }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
   return tex;
 }
 
@@ -634,32 +800,32 @@ export function createZeldaFoliage(): FoliageHandle {
   const dummy = new THREE.Object3D();
   const tintCol = new THREE.Color();
 
-  const spGreen = [new THREE.Color('#9ce456'), new THREE.Color('#88d84c'), new THREE.Color('#b0ec68')];
-  const spSakura = [new THREE.Color('#ffb8d2'), new THREE.Color('#ffd0e2'), new THREE.Color('#ffa4c4')];
-  const suGreen = [new THREE.Color('#9ce046'), new THREE.Color('#78ca3c'), new THREE.Color('#a8e854'), new THREE.Color('#66ba3c')];
-  const suAccent = [new THREE.Color('#f4a644'), new THREE.Color('#ea8e3e'), new THREE.Color('#f4bd4a')];
-  const auColors = [new THREE.Color('#f8c23c'), new THREE.Color('#ee8832'), new THREE.Color('#e25634'), new THREE.Color('#ffd04e')];
-  const wiBroad = [new THREE.Color('#7ea296'), new THREE.Color('#8aa8b4'), new THREE.Color('#74948c')];
+  const spGreen = [new THREE.Color('#74a846'), new THREE.Color('#629640'), new THREE.Color('#86b850')];
+  const spSakura = [new THREE.Color('#f4acc6'), new THREE.Color('#f8c6d8'), new THREE.Color('#ee96b8')];
+  const suGreen = [new THREE.Color('#5c8c3c'), new THREE.Color('#467434'), new THREE.Color('#6b9944'), new THREE.Color('#3b6832')];
+  const suAccent = [new THREE.Color('#df963e'), new THREE.Color('#d27e36'), new THREE.Color('#e6ae44')];
+  const auColors = [new THREE.Color('#e6af36'), new THREE.Color('#dc7b2e'), new THREE.Color('#cc4e2c'), new THREE.Color('#eebc46')];
+  const wiBroad = [new THREE.Color('#6c8c84'), new THREE.Color('#7694a0'), new THREE.Color('#627e7a')];
 
-  const willowSp = new THREE.Color('#a4ea66');
-  const willowSu = new THREE.Color('#aee45c');
-  const willowAu = new THREE.Color('#edc04c');
-  const willowWi = new THREE.Color('#8ca8b8');
+  const willowSp = new THREE.Color('#7cb04c');
+  const willowSu = new THREE.Color('#689842');
+  const willowAu = new THREE.Color('#d8ac42');
+  const willowWi = new THREE.Color('#7c98a8');
 
-  const pineSu = new THREE.Color('#397a54');
-  const pineSp = new THREE.Color('#448c58');
-  const pineAu = new THREE.Color('#587646');
-  const pineWi = new THREE.Color('#5a7a7e');
+  const pineSu = new THREE.Color('#2c5d42');
+  const pineSp = new THREE.Color('#366d48');
+  const pineAu = new THREE.Color('#4a643c');
+  const pineWi = new THREE.Color('#4e6c72');
 
-  const bushSu = new THREE.Color('#64c444');
-  const bushSp = new THREE.Color('#84de54');
-  const bushAu = new THREE.Color('#d89c3e');
-  const bushWi = new THREE.Color('#9cb4c2');
+  const bushSu = new THREE.Color('#4a7f36');
+  const bushSp = new THREE.Color('#649c42');
+  const bushAu = new THREE.Color('#c68c36');
+  const bushWi = new THREE.Color('#8ca4b2');
 
-  const reedSu = new THREE.Color('#9ab858');
-  const reedSp = new THREE.Color('#8ec852');
-  const reedAu = new THREE.Color('#d6b25c');
-  const reedWi = new THREE.Color('#b8c4ce');
+  const reedSu = new THREE.Color('#7b9648');
+  const reedSp = new THREE.Color('#74a046');
+  const reedAu = new THREE.Color('#c4a04e');
+  const reedWi = new THREE.Color('#a8b4be');
 
   const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, trees.length);
   trunkInst.layers.set(1);
@@ -838,6 +1004,26 @@ export function createZeldaFoliage(): FoliageHandle {
     pebbleSpots.push([x + 8, southShoreZ(x) + 2.1, 0.52 + (Math.abs(x) % 2) * 0.25]);
     pebbleSpots.push([x - 5, northShoreZ(x) - 1.7, 0.78 + (Math.abs(x) % 4) * 0.28]);
   }
+  // 沿南岸青石绿道两侧与观景广场外缘点缀《云海四境》式圆润青灰大岩块（柔化路缘过渡）
+  for (let x = -238; x <= 218; x += 15) {
+    if (BRIDGE_XS.some((bx) => Math.abs(x - bx) < 9.5)) continue;
+    const pz = getSouthPromenadeZ(x);
+    if (Math.hypot(x - PLAZA_POS.x, pz - PLAZA_POS.z) < 17.5) continue;
+    const side = ((Math.abs(Math.round(x)) / 15) | 0) % 2 === 0 ? -1 : 1;
+    const rOff = 3.4 + (Math.abs(x * 7) % 30) * 0.08;
+    pebbleSpots.push([x + Math.sin(x) * 1.4, pz + side * rOff, 0.78 + (Math.abs(x) % 3) * 0.24]);
+    if (Math.abs(x) % 30 < 15) {
+      pebbleSpots.push([x + 1.3, pz + side * (rOff + 0.85), 0.44 + (Math.abs(x) % 2) * 0.16]);
+    }
+  }
+  for (let a = 0; a < 10; a++) {
+    const ang = (a / 10) * Math.PI * 2 + 0.2;
+    const rx = PLAZA_POS.x + Math.cos(ang) * 16.4;
+    const rz = PLAZA_POS.z + Math.sin(ang) * 16.4;
+    if (rz > southShoreZ(rx) + 2.5 && Math.abs(rz - getSouthPromenadeZ(rx)) > 3.2) {
+      pebbleSpots.push([rx, rz, 0.72 + (a % 3) * 0.22]);
+    }
+  }
   for (let a = 0; a < 14; a++) {
     const ang = (a / 14) * Math.PI * 2;
     pebbleSpots.push([285 + Math.cos(ang) * 38, -46 + Math.sin(ang) * 18, 0.92 + (a % 3) * 0.32]);
@@ -891,8 +1077,8 @@ export function createZeldaFoliage(): FoliageHandle {
       uSkyColor: { value: new THREE.Color('#88ccff') },
       uNight: { value: 0 },
       uCloudShadowStrength: { value: 1.0 },
-      uGrassRoot: { value: new THREE.Color('#34963c') },
-      uGrassTip: { value: new THREE.Color('#a8de42') },
+      uGrassRoot: { value: new THREE.Color('#2d5d31') },
+      uGrassTip: { value: new THREE.Color('#96ba48') },
       uGrassHeightScale: { value: 1.0 },
       uPlayerPos: { value: new THREE.Vector3(0, -100, 0) },
       uPlayerActive: { value: 0.0 },
@@ -991,22 +1177,22 @@ export function createZeldaFoliage(): FoliageHandle {
         // 与脚下草地 100% 同源的世界 FBM 色块，确保草根与地面无缝融为一体
         float n1 = fbm2(vWorldXZ * 0.016 + vec2(3.1, -5.7));
         float n2 = fbm2(vWorldXZ * 0.058 - vec2(11.3, 7.9));
-        vec3 groundBright = vec3(0.659, 0.871, 0.259);
-        vec3 groundFresh  = vec3(0.369, 0.761, 0.251);
-        vec3 groundDeep   = vec3(0.204, 0.588, 0.235);
-        vec3 groundCol = mix(groundDeep, groundFresh, smoothstep(0.28, 0.62, n1));
-        groundCol = mix(groundCol, groundBright, smoothstep(0.50, 0.82, n1 * 0.65 + n2 * 0.35));
+        vec3 groundBright = vec3(0.545, 0.698, 0.275);
+        vec3 groundFresh  = vec3(0.314, 0.525, 0.224);
+        vec3 groundDeep   = vec3(0.176, 0.365, 0.192);
+        vec3 groundCol = mix(groundDeep, groundFresh, smoothstep(0.24, 0.62, n1));
+        groundCol = mix(groundCol, groundBright, smoothstep(0.46, 0.84, n1 * 0.62 + n2 * 0.38));
 
         vec3 seasonMix = mix(uGrassRoot, uGrassTip, smoothstep(0.08, 0.95, vTip));
         vec3 baseCol = mix(groundCol, seasonMix, smoothstep(0.05, 0.88, vTip));
 
-        vec3 litTint = mix(uSkyColor * 0.45 + vec3(0.55), uSunColor, 0.55);
-        vec3 col = baseCol * mix(0.95, 1.08, vTip) * litTint;
-        col += vec3(0.11, 0.15, 0.03) * vWaveLight * vTip * (1.0 - uNight * 0.85);
+        vec3 litTint = mix(uSkyColor * 0.42 + vec3(0.54), uSunColor * 1.06, 0.60);
+        vec3 col = baseCol * mix(0.86, 1.12, vTip) * litTint;
+        col += vec3(0.10, 0.11, 0.02) * vWaveLight * vTip * (1.0 - uNight * 0.85);
 
         float cf = fbm2(vWorldXZ * 0.0052 - vec2(uTime * 0.022, uTime * 0.009));
         float cMask = smoothstep(0.50, 0.70, cf) * uCloudShadowStrength;
-        col *= mix(vec3(1.0), vec3(0.66, 0.78, 0.94), cMask * 0.48);
+        col *= mix(vec3(1.0), vec3(0.60, 0.72, 0.94), cMask * 0.52);
 
         vec3 nightCol = baseCol * vec3(0.24, 0.36, 0.54);
         col = mix(col, nightCol, uNight);
@@ -1074,20 +1260,20 @@ export function createZeldaFoliage(): FoliageHandle {
   reedInst.instanceMatrix.needsUpdate = true;
   group.add(reedInst);
 
-  const flowerCount = 3200;
-  const f1 = new THREE.PlaneGeometry(0.32, 0.32);
-  f1.translate(0, 0.15, 0);
-  const f2 = new THREE.PlaneGeometry(0.32, 0.32);
+  const flowerCount = 6200;
+  const f1 = new THREE.PlaneGeometry(0.42, 0.42);
+  f1.translate(0, 0.20, 0);
+  const f2 = new THREE.PlaneGeometry(0.42, 0.42);
   f2.rotateY(Math.PI * 0.5);
-  f2.translate(0, 0.15, 0);
+  f2.translate(0, 0.20, 0);
   const flowerGeo = mergeGeometries([prepGeo(f1), prepGeo(f2)], false)!;
   const flowerMat = toonMat({
     color: '#ffffff',
     map: createWildflowerTuftTexture(),
-    alphaTest: 0.42,
+    alphaTest: 0.38,
     side: THREE.DoubleSide,
     foliageSSS: true,
-    rim: 0.3,
+    rim: 0.42,
     wind: 'bush',
     roofMask: false,
     snow: false,
@@ -1095,21 +1281,42 @@ export function createZeldaFoliage(): FoliageHandle {
   const flowerInst = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount);
   flowerInst.layers.set(1);
   flowerInst.receiveShadow = false;
-  const fPalette = ['#fffef5', '#faea9e', '#e8d7ff', '#f5c2d0', '#ffe4ad', '#f4f7ea'];
+  // 克制而明亮的绘本野花色板：奶白、金黄、虞美人红、淡粉樱、淡紫与暖杏
+  const fPalette = ['#fff9eb', '#f5d24c', '#e65442', '#f2a4b8', '#d6c2f2', '#ffd480'];
   let fCount = 0;
-  for (let k = 0; k < flowerCount * 18 && fCount < flowerCount; k++) {
+
+  // 第一批：高密度路缘花带（紧贴南岸青石绿道与观景广场两侧，自然过渡路面与草坡）
+  for (let k = 0; k < 2800 && fCount < 2200; k++) {
+    const fx = -242 + ((k * 0.7548776662) % 1) * 464;
+    const pz = getSouthPromenadeZ(fx);
+    const side = k % 2 === 0 ? -1 : 1;
+    const distFromEdge = 2.95 + Math.pow(((k * 0.569840291) % 1), 1.45) * 6.8;
+    const fz = pz + side * distFromEdge;
+    const sd = getShoreSignedDistance(fx, fz);
+    if (sd < 1.2 || isFlatZone(fx, fz)) continue;
+    dummy.position.set(fx, getGroundHeight(fx, fz) - 0.02, fz);
+    dummy.rotation.set(0, k * 1.13, 0);
+    dummy.scale.setScalar(0.86 + (k % 5) * 0.09);
+    dummy.updateMatrix();
+    flowerInst.setMatrixAt(fCount, dummy.matrix);
+    tintCol.set(fPalette[fCount % fPalette.length]);
+    flowerInst.setColorAt(fCount, tintCol);
+    fCount++;
+  }
+
+  // 第二批：全湖岸坡自然成簇野花海
+  for (let k = 0; k < flowerCount * 14 && fCount < flowerCount; k++) {
     const rx = (k * 0.754877) % 1;
     const rz = (k * 0.569840 + 0.3) % 1;
     const fx = -280 + rx * 660;
     const fz = -225 + rz * 355;
     const sd = getShoreSignedDistance(fx, fz);
     if (sd < 1.3 || sd > 48 || isFlatZone(fx, fz)) continue;
-    // 自然局部成簇分布（保留约 75% 清净绿草地，仅局部路边/林缘点缀小花簇）
     const cluster = Math.sin(fx * 0.082 + 1.1) * Math.cos(fz * 0.078 - 0.6) + 0.55 * Math.sin(fx * 0.13 - fz * 0.11);
-    if (cluster < 0.52) continue;
-    dummy.position.set(fx, getGroundHeight(fx, fz), fz);
+    if (cluster < 0.36) continue;
+    dummy.position.set(fx, getGroundHeight(fx, fz) - 0.02, fz);
     dummy.rotation.set(0, k * 0.9, 0);
-    dummy.scale.setScalar(0.80 + (k % 4) * 0.09);
+    dummy.scale.setScalar(0.82 + (k % 4) * 0.10);
     dummy.updateMatrix();
     flowerInst.setMatrixAt(fCount, dummy.matrix);
     tintCol.set(fPalette[fCount % fPalette.length]);
@@ -1120,6 +1327,106 @@ export function createZeldaFoliage(): FoliageHandle {
   flowerInst.instanceMatrix.needsUpdate = true;
   if (flowerInst.instanceColor) flowerInst.instanceColor.needsUpdate = true;
   group.add(flowerInst);
+
+  // --- 5b. 路缘与坡地 3D 向日葵花海（780 株，单次合批渲染，高度还原《云海四境》标志性暖阳花坡）---
+  const sunflowerMax = 780;
+  const sunflowerGeo = buildSunflowerGeo();
+  const sunflowerMat = toonMat({
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    foliageSSS: true,
+    rim: 0.58,
+    wind: 'bush',
+    roofMask: false,
+    snow: false,
+  });
+  const sunflowerInst = new THREE.InstancedMesh(sunflowerGeo, sunflowerMat, sunflowerMax);
+  sunflowerInst.layers.set(1);
+  sunflowerInst.castShadow = true;
+  sunflowerInst.receiveShadow = false;
+  let sfCount = 0;
+  for (let k = 0; k < 2400 && sfCount < sunflowerMax; k++) {
+    const isPromenade = k < 1500;
+    let sx: number;
+    let sz: number;
+    if (isPromenade) {
+      sx = -238 + ((k * 0.6180339887) % 1) * 458;
+      const pz = getSouthPromenadeZ(sx);
+      // 聚团生长（沿路留有错落呼吸感，不死板成排）
+      if (Math.sin(sx * 0.065 + 0.8) < -0.25) continue;
+      const side = k % 2 === 0 ? -1 : 1;
+      sz = pz + side * (3.1 + Math.pow(((k * 0.381966) % 1), 1.3) * 8.2);
+    } else {
+      // 湖心岛 + 南岸广场周边向日葵簇
+      const t = (k - 1500) / 900;
+      if (k % 3 === 0) {
+        const ang = t * Math.PI * 2 * 13;
+        const rad = 16.5 + ((k * 17) % 10);
+        sx = PLAZA_POS.x + Math.cos(ang) * rad;
+        sz = PLAZA_POS.z + Math.sin(ang) * rad;
+      } else {
+        const ang = t * Math.PI * 2 * 19;
+        sx = 285 + Math.cos(ang) * (12 + (k % 22));
+        sz = -46 + Math.sin(ang) * (6 + (k % 10));
+      }
+    }
+    const sd = getShoreSignedDistance(sx, sz);
+    if (sd < 1.6 || sd > 46 || isFlatZone(sx, sz)) continue;
+    const sc = 0.82 + (k % 5) * 0.13;
+    dummy.position.set(sx, getGroundHeight(sx, sz) - 0.03, sz);
+    // 多数花盘轻轻朝向西南暖阳方向，带自然角度微差
+    dummy.rotation.set(0, -0.75 + Math.sin(k * 2.1) * 0.55, 0);
+    dummy.scale.set(sc, sc * (0.92 + (k % 3) * 0.12), sc);
+    dummy.updateMatrix();
+    sunflowerInst.setMatrixAt(sfCount++, dummy.matrix);
+  }
+  sunflowerInst.count = sfCount;
+  sunflowerInst.instanceMatrix.needsUpdate = true;
+  group.add(sunflowerInst);
+
+  // --- 5c. 空气中漂浮的少量蒲公英种子（78 朵白绒小伞，柔和跟拍区域内轻盈旋浮，诗意不杂乱）---
+  const DANDELION_COUNT = 78;
+  const dPlane1 = new THREE.PlaneGeometry(0.28, 0.34);
+  const dPlane2 = new THREE.PlaneGeometry(0.28, 0.34);
+  dPlane2.rotateY(Math.PI * 0.5);
+  const dandelionGeo = mergeGeometries([prepGeo(dPlane1), prepGeo(dPlane2)], false)!;
+  const dandelionMat = new THREE.MeshBasicMaterial({
+    map: createDandelionSeedTexture(),
+    color: '#fffdf2',
+    transparent: true,
+    opacity: 0.86,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    fog: true,
+  });
+  const dandelionInst = new THREE.InstancedMesh(dandelionGeo, dandelionMat, DANDELION_COUNT);
+  dandelionInst.layers.set(1);
+  dandelionInst.frustumCulled = false;
+
+  interface DandelionSeed {
+    ox: number;
+    oy: number;
+    oz: number;
+    driftSpeed: number;
+    riseSpeed: number;
+    swayAmp: number;
+    phase: number;
+    scale: number;
+  }
+  const dandelionSeeds: DandelionSeed[] = [];
+  for (let i = 0; i < DANDELION_COUNT; i++) {
+    dandelionSeeds.push({
+      ox: (((i * 0.7548776662) % 1) - 0.5) * 56,
+      oy: 0.7 + ((i * 0.569840291) % 1) * 8.2,
+      oz: (((i * 0.381966011) % 1) - 0.5) * 56,
+      driftSpeed: 0.55 + (i % 5) * 0.16,
+      riseSpeed: 0.10 + (i % 4) * 0.04,
+      swayAmp: 0.55 + (i % 4) * 0.24,
+      phase: i * 1.37,
+      scale: 0.72 + (i % 5) * 0.14,
+    });
+  }
+  group.add(dandelionInst);
 
   // --- 6. 360 颗随风浮游光尘 / 春樱落瓣 / 秋叶 / 冬雪微粒 ---
   const moteCount = 360;
@@ -1188,16 +1495,24 @@ export function createZeldaFoliage(): FoliageHandle {
     blendSeasonColor(reedMat.color, reedSp, reedSu, reedAu, reedWi, w);
 
     flowerInst.visible = w.winter < 0.72;
+    sunflowerInst.visible = w.winter < 0.68;
+    dandelionInst.visible = w.winter < 0.70;
   }
+
+  const dandelionDayCol = new THREE.Color('#fffdf2');
+  const dandelionSunsetCol = new THREE.Color('#ffdfa8');
+  const dandelionNightCol = new THREE.Color('#bcd8ff');
 
   return {
     group,
-    aoSkipObjects: [broadleafInst, willowInst, pineInst, bushInst, grassInst, flowerInst, motes],
+    aoSkipObjects: [broadleafInst, willowInst, pineInst, bushInst, grassInst, flowerInst, sunflowerInst, dandelionInst, motes],
     treeSpecs: trees,
     setDensity(ratio: number) {
       currentDensity = THREE.MathUtils.clamp(ratio, 0.35, 1.0);
       grassInst.count = Math.floor(gCount * currentDensity);
       flowerInst.count = Math.floor(fCount * currentDensity);
+      sunflowerInst.count = Math.floor(sfCount * currentDensity);
+      dandelionInst.count = Math.max(32, Math.floor(DANDELION_COUNT * currentDensity));
     },
     update(elapsed: number, tod: TimeOfDayState, camPos: THREE.Vector3, season?: SeasonState, playerPos?: THREE.Vector3 | null) {
       grassUniforms.uTime.value = elapsed;
@@ -1249,6 +1564,47 @@ export function createZeldaFoliage(): FoliageHandle {
         attr.setXYZ(i, bx + Math.sin(elapsed * 0.6 + i * 0.7) * 1.6, by, bz + Math.cos(elapsed * 0.5 + i) * 1.6);
       }
       attr.needsUpdate = true;
+
+      // 空气中漂浮的少量蒲公英种子：环绕玩家/镜头 56m 空间内随暖风轻盈旋浮
+      if (dandelionInst.visible) {
+        const anchorX = playerPos ? playerPos.x : camPos.x;
+        const anchorY = playerPos ? playerPos.y : 1.3;
+        const anchorZ = playerPos ? playerPos.z : camPos.z;
+        const span = 56;
+        const halfSpan = span * 0.5;
+        const hSpan = 9.0;
+
+        dandelionMat.color
+          .copy(dandelionDayCol)
+          .lerp(dandelionSunsetCol, tod.sunsetFactor * 0.85)
+          .lerp(dandelionNightCol, tod.nightFactor * 0.75);
+        dandelionMat.opacity = THREE.MathUtils.lerp(0.88, 0.52, tod.nightFactor);
+
+        const activeSeeds = dandelionInst.count;
+        for (let i = 0; i < activeSeeds; i++) {
+          const ds = dandelionSeeds[i];
+          const wxRaw = ds.ox + elapsed * ds.driftSpeed * 0.88 - anchorX;
+          const wzRaw = ds.oz + elapsed * ds.driftSpeed * 0.42 - anchorZ;
+          const relX = (((wxRaw + halfSpan) % span) + span) % span - halfSpan;
+          const relZ = (((wzRaw + halfSpan) % span) + span) % span - halfSpan;
+          const relY = (((ds.oy + elapsed * ds.riseSpeed) % hSpan) + hSpan) % hSpan;
+
+          const x = anchorX + relX + Math.sin(elapsed * 0.85 + ds.phase) * ds.swayAmp;
+          const y = Math.max(1.2, anchorY + 0.55 + relY + Math.sin(elapsed * 1.25 + ds.phase * 1.4) * 0.38);
+          const z = anchorZ + relZ + Math.cos(elapsed * 0.72 + ds.phase * 0.9) * ds.swayAmp;
+
+          dummy.position.set(x, y, z);
+          dummy.rotation.set(
+            Math.sin(elapsed * 1.1 + ds.phase) * 0.24 + 0.14,
+            elapsed * 0.55 + ds.phase,
+            Math.cos(elapsed * 0.95 + ds.phase) * 0.22 - 0.12
+          );
+          dummy.scale.setScalar(ds.scale);
+          dummy.updateMatrix();
+          dandelionInst.setMatrixAt(i, dummy.matrix);
+        }
+        dandelionInst.instanceMatrix.needsUpdate = true;
+      }
     },
   };
 }

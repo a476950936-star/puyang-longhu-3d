@@ -142,16 +142,16 @@ export class TimeOfDaySystem {
     this.meteorMesh.layers.set(1);
     this.scene.add(this.meteorMesh);
 
-    // 主太阳平行光（斜向清晰阴影）
-    this.sunLight = new THREE.DirectionalLight('#fff5e0', 2.45);
+    // 主太阳平行光（低角度暖金斜阳 + 清晰柔和斑驳长影）
+    this.sunLight = new THREE.DirectionalLight('#ffefd0', 2.72);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.setShadowCoverage(270, 15, -10);
     this.sunLight.shadow.camera.near = 10;
     this.sunLight.shadow.camera.far = 920;
-    this.sunLight.shadow.bias = -0.0004;
-    this.sunLight.shadow.normalBias = 0.04;
-    this.sunLight.shadow.radius = 2.0;
+    this.sunLight.shadow.bias = -0.00035;
+    this.sunLight.shadow.normalBias = 0.036;
+    this.sunLight.shadow.radius = 2.4;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -160,15 +160,15 @@ export class TimeOfDaySystem {
     this.moonLight.position.set(-140, 150, 110);
     this.scene.add(this.moonLight);
 
-    // 半球天光（带清透蓝天暖地补光）
-    this.hemiLight = new THREE.HemisphereLight('#88ccff', '#6a8e4c', 0.92);
+    // 半球天光（清透蔚蓝天顶 + 干净冷靛蓝阴影补光，塑造电影级暖阳冷影层次）
+    this.hemiLight = new THREE.HemisphereLight('#7ebaf8', '#485b74', 0.78);
     this.scene.add(this.hemiLight);
 
     this.fog = new THREE.FogExp2('#a6dcff', 0.00038);
     this.scene.fog = this.fog;
     this.scene.background = this.fog.color.clone();
 
-    this.update(10.0, true);
+    this.update(15.75, true);
   }
 
   private createSkyDome(): THREE.Mesh {
@@ -856,8 +856,8 @@ export class TimeOfDaySystem {
     // Neutral 色调映射下的曝光值
     this.state.recommendedExposure = THREE.MathUtils.lerp(1.02, 1.1, nightFactor);
 
-    const warmWhite = new THREE.Color('#fff6e4');
-    const amberGold = new THREE.Color('#ffa858');
+    const warmWhite = new THREE.Color('#ffeed0');
+    const amberGold = new THREE.Color('#ffa24e');
     const sunsetCrimson = new THREE.Color('#ff6a3d');
     const sunColor = new THREE.Color();
     if (sunElevDeg >= 9.5) {
@@ -899,7 +899,7 @@ export class TimeOfDaySystem {
       this.sunLight.position.copy(this.state.sunDirection).multiplyScalar(sunDist).add(targetPos);
       const minShadowY = Math.sin(THREE.MathUtils.degToRad(4.5)) * sunDist;
       if (this.sunLight.position.y < minShadowY) this.sunLight.position.y = minShadowY;
-      const baseInt = THREE.MathUtils.lerp(2.45, 2.55, lowSunBand) * (1.0 - this.rainFactor * 0.48);
+      const baseInt = THREE.MathUtils.lerp(2.72, 2.82, lowSunBand) * (1.0 - this.rainFactor * 0.48);
       this.sunLight.intensity = baseInt * (1.0 - nightFactor);
       this.sunLight.castShadow = true;
     } else {
@@ -911,21 +911,21 @@ export class TimeOfDaySystem {
 
     this.moonLight.intensity = nightFactor * 0.56;
 
-    const hemiSkyDay = new THREE.Color('#88ccff');
-    const hemiSkySunset = new THREE.Color('#eab08a');
+    const hemiSkyDay = new THREE.Color('#7ebaf8');
+    const hemiSkySunset = new THREE.Color('#e8ab82');
     const hemiSkyNight = new THREE.Color('#4d78ba');
-    const hemiGroundDay = new THREE.Color('#6a8e4c');
-    const hemiGroundSunset = new THREE.Color('#6a4e42');
-    const hemiGroundNight = new THREE.Color('#283a58');
+    const hemiGroundDay = new THREE.Color('#485b74');
+    const hemiGroundSunset = new THREE.Color('#5a4856');
+    const hemiGroundNight = new THREE.Color('#243554');
 
-    const skyTint = hemiSkyDay.clone().lerp(hemiSkySunset, lowSunBand * 0.8).lerp(hemiSkyNight, nightFactor);
+    const skyTint = hemiSkyDay.clone().lerp(hemiSkySunset, lowSunBand * 0.78).lerp(hemiSkyNight, nightFactor);
     this.state.skyTintColor.copy(skyTint);
     this.hemiLight.color.copy(skyTint);
     this.hemiLight.groundColor
       .copy(hemiGroundDay)
       .lerp(hemiGroundSunset, lowSunBand * 0.72)
       .lerp(hemiGroundNight, nightFactor);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(0.92, 0.56, nightFactor);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.78, 0.54, nightFactor);
 
     const dt = this.lastElapsedSec >= 0 ? THREE.MathUtils.clamp(elapsedSec - this.lastElapsedSec, 0, 0.1) : 0;
     this.lastElapsedSec = elapsedSec;

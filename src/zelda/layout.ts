@@ -34,6 +34,11 @@ export function southShoreZ(x: number): number {
   return westSouth + eastWiden;
 }
 
+/** 龙湖南岸亲水青石漫步/骑行绿道中心线 Z(x) */
+export function getSouthPromenadeZ(x: number): number {
+  return southShoreZ(x) + 12.6;
+}
+
 /** 湖心岛内部判断（中心 (285, -46)，半径 (43, 21)） */
 export function isInsideIsland(x: number, z: number): boolean {
   const dx = x - 285.0;
@@ -443,6 +448,8 @@ export function isFlatZone(x: number, z: number): boolean {
   }
   // 市政服务中心广场台地 (center: -36, -196, 146x96)
   if (Math.abs(x + 36) <= 78 && Math.abs(z + 196) <= 52) return true;
+  // 南岸亲水青石绿道（沿南岸线蜿蜒，宽 4.6m）
+  if (x >= -245 && x <= 225 && Math.abs(z - getSouthPromenadeZ(x)) <= 2.95) return true;
   // 南岸观景圆广场 (78, 74, r=15) 及亭/码头周边
   if (Math.hypot(x - 78, z - 74) <= 17.5) return true;
   if (Math.hypot(x - 71, z - 61.5) <= 6.5) return true;

@@ -1,11 +1,11 @@
 :root {
-  --glass-bg: rgba(16, 22, 34, 0.62);
-  --glass-border: rgba(255, 255, 255, 0.18);
-  --glass-highlight: rgba(255, 255, 255, 0.10);
-  --text-primary: rgba(255, 255, 255, 0.94);
-  --text-secondary: rgba(255, 255, 255, 0.78);
-  --accent-gold: #f4b86a;
-  --accent-gold-strong: #ffca7d;
+  --glass-bg: rgba(15, 22, 36, 0.72);
+  --glass-border: rgba(238, 200, 122, 0.28);
+  --glass-highlight: rgba(255, 240, 204, 0.12);
+  --text-primary: rgba(255, 252, 245, 0.95);
+  --text-secondary: rgba(235, 240, 248, 0.78);
+  --accent-gold: #f0bc68;
+  --accent-gold-strong: #ffd282;
   --danger-red: #ef4444;
   font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
 }
@@ -187,20 +187,20 @@ body.ui-hidden #brand-header {
 }
 
 .right-dock-panel {
-  width: 172px;
+  width: 164px;
   max-height: calc(100vh - 36px);
   overflow-y: auto;
   scrollbar-width: none;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 9px;
-  border-radius: 18px;
+  gap: 6px;
+  padding: 8px 8px;
+  border-radius: 16px;
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
-  backdrop-filter: blur(16px) saturate(145%);
-  -webkit-backdrop-filter: blur(16px) saturate(145%);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  box-shadow: 0 12px 32px rgba(6, 10, 20, 0.36), inset 0 1px 0 rgba(255, 232, 184, 0.14);
 }
 
 .right-dock-panel::-webkit-scrollbar {
@@ -655,21 +655,21 @@ body.play-mode-active #play-hud {
 
 .play-top-card {
   position: fixed;
-  top: max(50px, calc(env(safe-area-inset-top) + 38px));
+  top: max(48px, calc(env(safe-area-inset-top) + 36px));
   left: max(18px, env(safe-area-inset-left));
   pointer-events: auto;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
-  padding: 8px 11px;
-  border-radius: 15px;
+  gap: 5px;
+  padding: 7px 10px;
+  border-radius: 14px;
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
-  max-width: min(360px, calc(100vw - 88px));
+  box-shadow: 0 10px 26px rgba(6, 10, 20, 0.28);
+  max-width: min(380px, calc(100vw - 88px));
 }
 
 .play-status-line {
@@ -719,6 +719,13 @@ body.play-mode-active #play-hud {
   background: rgba(244, 184, 106, 0.24);
   border-color: rgba(244, 184, 106, 0.72);
   color: #fff;
+}
+
+.play-chip-btn.map-chip {
+  background: rgba(240, 188, 104, 0.22);
+  border-color: rgba(255, 214, 130, 0.72);
+  color: #fff6dc;
+  font-weight: 600;
 }
 
 .play-action-wrap {
@@ -2703,5 +2710,268 @@ body.wardrobe-mode-active .mp-label-layer {
     width: auto;
     height: 52vh;
     padding: 12px;
+  }
+}
+
+/* ============================================================================
+ * 濮阳龙湖 · 3D 俯瞰风格化交互舆图弹窗（原生 <dialog closedby="any"> + 顶层进出场动画）
+ * ============================================================================ */
+dialog.world-map-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(920px, calc(100vw - 28px));
+  max-height: min(88vh, 620px);
+  padding: 16px;
+  border-radius: 20px;
+  border: 1px solid rgba(244, 198, 108, 0.44);
+  background: rgba(14, 21, 35, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 26px 64px rgba(0, 0, 0, 0.62);
+  color: #fff;
+  overflow: hidden;
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.26s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.world-map-dialog {
+    transform: scale(0.95);
+  }
+}
+
+dialog.world-map-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+dialog.world-map-dialog[open]:where(:not([data-closing])) {
+  opacity: 1;
+}
+
+@starting-style {
+  dialog.world-map-dialog[open]:where(:not([data-closing])) {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.world-map-dialog[open]:where(:not([data-closing])) {
+    transform: scale(1);
+  }
+  @starting-style {
+    dialog.world-map-dialog[open]:where(:not([data-closing])) {
+      transform: scale(0.95);
+    }
+  }
+}
+
+dialog.world-map-dialog::backdrop {
+  background-color: rgba(8, 13, 24, 0);
+  backdrop-filter: blur(8px);
+  transition-property: background-color, display, overlay;
+  transition-duration: 0.26s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+dialog.world-map-dialog[open]:where(:not([data-closing]))::backdrop {
+  background-color: rgba(8, 13, 24, 0.62);
+}
+
+@starting-style {
+  dialog.world-map-dialog[open]:where(:not([data-closing]))::backdrop {
+    background-color: rgba(8, 13, 24, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.world-map-dialog,
+  dialog.world-map-dialog::backdrop {
+    transition-duration: 0.1s;
+  }
+}
+
+.wm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.wm-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.wm-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #fff4d8;
+  letter-spacing: 0.04em;
+}
+
+.wm-sub {
+  font-size: 11.5px;
+  color: rgba(232, 238, 248, 0.68);
+}
+
+.wm-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wm-online-chip {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(52, 211, 153, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #a7f3d0;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.wm-body {
+  display: grid;
+  grid-template-columns: 272px minmax(0, 1fr);
+  gap: 12px;
+  min-height: 0;
+}
+
+.wm-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.wm-lm-btn {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(255, 255, 255, 0.045);
+  color: #fff;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.wm-lm-btn:hover,
+.wm-lm-btn.active {
+  background: rgba(244, 198, 108, 0.16);
+  border-color: rgba(244, 198, 108, 0.62);
+}
+
+.wm-lm-code {
+  font-size: 14px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.wm-lm-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wm-lm-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #fff8e8;
+  white-space: nowrap;
+}
+
+.wm-lm-name em {
+  font-style: normal;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(244, 198, 108, 0.22);
+  color: #ffe2a4;
+  font-size: 9.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.wm-lm-sub {
+  font-size: 10.5px;
+  color: rgba(226, 234, 246, 0.68);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wm-lm-go {
+  font-size: 11px;
+  color: #ffd98a;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.wm-canvas-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wm-canvas {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 720 / 420;
+  border-radius: 14px;
+  border: 1px solid rgba(244, 198, 108, 0.28);
+  cursor: pointer;
+  display: block;
+}
+
+.wm-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 11px;
+  color: rgba(232, 238, 248, 0.78);
+}
+
+.wm-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.wm-legend i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+@media (max-width: 780px) {
+  .wm-body {
+    grid-template-columns: 1fr;
+  }
+  .wm-sidebar {
+    max-height: 155px;
   }
 }

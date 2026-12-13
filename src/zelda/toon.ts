@@ -72,8 +72,11 @@ export interface ToonMatOptions {
   meadow?: boolean;
   cloudShadow?: boolean;
   roughness?: number;
+  roughnessMap?: THREE.Texture | null;
   metalness?: number;
   envMapIntensity?: number;
+  normalMap?: THREE.Texture | null;
+  normalScale?: THREE.Vector2;
   bumpMap?: THREE.Texture | null;
   bumpScale?: number;
 }
@@ -119,9 +122,12 @@ export function toonMat(opts: ToonMatOptions = {}): THREE.MeshStandardMaterial {
     emissiveIntensity: opts.emissiveIntensity ?? 1.0,
     aoMap: opts.aoMap ?? null,
     aoMapIntensity: opts.aoMapIntensity ?? 0.85,
+    normalMap: opts.normalMap ?? null,
+    normalScale: opts.normalScale ?? new THREE.Vector2(1, 1),
     bumpMap: opts.bumpMap ?? null,
     bumpScale: opts.bumpScale ?? 0.035,
     roughness: opts.roughness ?? 0.82,
+    roughnessMap: opts.roughnessMap ?? null,
     metalness: opts.metalness ?? 0.02,
     envMapIntensity: opts.envMapIntensity ?? 0.62,
     side: opts.side ?? THREE.FrontSide,
@@ -228,16 +234,16 @@ export function toonMat(opts: ToonMatOptions = {}): THREE.MeshStandardMaterial {
         if (zGrassGreenMask > 0.01) {
           float zN1 = zFbm2(vZWorldPos.xz * 0.016 + vec2(3.1, -5.7));
           float zN2 = zFbm2(vZWorldPos.xz * 0.058 - vec2(11.3, 7.9));
-          vec3 zColBright = vec3(0.659, 0.871, 0.259); // #a8de42 嫩黄绿
-          vec3 zColFresh  = vec3(0.369, 0.761, 0.251); // #5ec240 鲜草绿
-          vec3 zColDeep   = vec3(0.204, 0.588, 0.235); // #34963c 翠绿
-          vec3 zMeadowCol = mix(zColDeep, zColFresh, smoothstep(0.28, 0.62, zN1));
-          zMeadowCol = mix(zMeadowCol, zColBright, smoothstep(0.50, 0.82, zN1 * 0.65 + zN2 * 0.35));
-          // 风浪扫过草野的明亮高光带
+          vec3 zColBright = vec3(0.545, 0.698, 0.275); // #8bb246 暖阳橄榄草绿
+          vec3 zColFresh  = vec3(0.314, 0.525, 0.224); // #508639 绘本苔藓绿
+          vec3 zColDeep   = vec3(0.176, 0.365, 0.192); // #2d5d31 深荫松草绿
+          vec3 zMeadowCol = mix(zColDeep, zColFresh, smoothstep(0.24, 0.62, zN1));
+          zMeadowCol = mix(zMeadowCol, zColBright, smoothstep(0.46, 0.84, zN1 * 0.62 + zN2 * 0.38));
+          // 风浪扫过草野的柔暖高光带
           float zWavePhase = dot(vZWorldPos.xz, normalize(vec2(0.85, 0.52))) * 0.055 - uZTime * 1.35;
-          float zWaveBand = smoothstep(0.25, 0.92, sin(zWavePhase) * 0.5 + 0.5);
-          zMeadowCol += vec3(0.10, 0.14, 0.02) * zWaveBand * (1.0 - uZNight * 0.85);
-          diffuseColor.rgb = mix(diffuseColor.rgb, zMeadowCol, zGrassGreenMask * 0.92);
+          float zWaveBand = smoothstep(0.28, 0.92, sin(zWavePhase) * 0.5 + 0.5);
+          zMeadowCol += vec3(0.085, 0.095, 0.015) * zWaveBand * (1.0 - uZNight * 0.85);
+          diffuseColor.rgb = mix(diffuseColor.rgb, zMeadowCol, zGrassGreenMask * 0.93);
         }
       `
       : '';
@@ -265,11 +271,11 @@ export function toonMat(opts: ToonMatOptions = {}): THREE.MeshStandardMaterial {
       ? `
         vec3 zWN = normalize(vZWorldNormal);
         vec3 zWL = normalize(uZSunDir);
-        float zSunLit = smoothstep(-0.14, 0.52, dot(zWN, zWL));
-        vec3 zCoolShadow = mix(vec3(0.84, 0.89, 1.08), vec3(0.88, 0.92, 1.04), uZNight);
-        vec3 zWarmLit = mix(vec3(1.04, 1.00, 0.94), vec3(0.97, 1.00, 1.05), uZNight);
+        float zSunLit = smoothstep(-0.16, 0.48, dot(zWN, zWL));
+        vec3 zCoolShadow = mix(vec3(0.71, 0.79, 1.10), vec3(0.86, 0.91, 1.06), uZNight);
+        vec3 zWarmLit = mix(vec3(1.10, 1.02, 0.89), vec3(0.96, 1.00, 1.06), uZNight);
         reflectedLight.indirectDiffuse *= mix(zCoolShadow, zWarmLit, zSunLit);
-        reflectedLight.directDiffuse *= mix(vec3(0.90, 0.93, 1.06), zWarmLit, zSunLit);
+        reflectedLight.directDiffuse *= mix(vec3(0.84, 0.89, 1.08), zWarmLit, zSunLit);
       `
       : '';
 

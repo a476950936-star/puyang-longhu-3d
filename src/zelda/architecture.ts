@@ -16,7 +16,12 @@ import {
   getBridgeDeckY,
   getBridgeZBounds,
 } from './layout';
-import { getGroundHeight, createStylizedRoadTexture, createStylizedPlazaTexture } from './terrain';
+import {
+  getGroundHeight,
+  createStylizedRoadMaps,
+  createStylizedPlazaMaps,
+  createStylizedWoodDockMaps,
+} from './terrain';
 import { createMicroBumpTexture, paintNoiseTexture, toonMat } from './toon';
 import { loadCC0GlbTemplate, loadZeldaAsset } from './assets';
 import { createBoatMesh } from './boats';
@@ -281,13 +286,15 @@ export function createZeldaArchitecture(): ArchitectureHandle {
     rim: 0.45,
     roofMask: false,
   });
+  const plinthMaps = createStylizedPlazaMaps(3, 3);
   const plinthMat = toonMat({
-    color: '#ebe3d3',
-    map: createStylizedPlazaTexture(3),
-    bumpMap: createMicroBumpTexture(6),
-    bumpScale: 0.03,
-    roughness: 0.88,
-    metalness: 0.02,
+    color: '#f2ece0',
+    map: plinthMaps.map,
+    normalMap: plinthMaps.normalMap,
+    normalScale: new THREE.Vector2(0.95, 0.95),
+    roughnessMap: plinthMaps.roughnessMap,
+    roughness: 0.90,
+    metalness: 0.03,
     rim: 0.18,
     roofMask: false,
   });
@@ -785,8 +792,18 @@ export function createZeldaArchitecture(): ArchitectureHandle {
     rim: 0.52,
     roofMask: false,
   });
-  const bridgeRoadTex = createStylizedRoadTexture(1, 1);
-  const bridgeRoadMat = toonMat({ color: '#ffffff', map: bridgeRoadTex, rim: 0.08, roofMask: false });
+  const bridgeRoadMaps = createStylizedRoadMaps(1, 1);
+  const bridgeRoadMat = toonMat({
+    color: '#ffffff',
+    map: bridgeRoadMaps.map,
+    normalMap: bridgeRoadMaps.normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: bridgeRoadMaps.roughnessMap,
+    roughness: 0.90,
+    metalness: 0.04,
+    rim: 0.08,
+    roofMask: false,
+  });
   bridgeRoadMat.polygonOffset = true;
   bridgeRoadMat.polygonOffsetFactor = -2;
   bridgeRoadMat.polygonOffsetUnits = -2;
@@ -950,8 +967,19 @@ export function createZeldaArchitecture(): ArchitectureHandle {
   pavGroup.add(finial);
   group.add(pavGroup);
 
-  // --- 6. 游船码头 (78, 0.72, 49.5) + 4 艘停靠黄顶游船 ---
-  const dockWoodMat = toonMat({ color: '#b0875a', rim: 0.6, roofMask: false });
+  // --- 6. 游船码头 (78, 0.72, 49.5) + 4 艘停靠黄顶游船（温润木板 PBR 法线质感）---
+  const dockWoodMaps = createStylizedWoodDockMaps(2, 5);
+  const dockWoodMat = toonMat({
+    color: '#ffffff',
+    map: dockWoodMaps.map,
+    normalMap: dockWoodMaps.normalMap,
+    normalScale: new THREE.Vector2(1.05, 1.05),
+    roughnessMap: dockWoodMaps.roughnessMap,
+    roughness: 0.86,
+    metalness: 0.03,
+    rim: 0.45,
+    roofMask: false,
+  });
   const dockLampMat = toonMat({
     color: '#fff2cf',
     emissive: '#ffbe5c',

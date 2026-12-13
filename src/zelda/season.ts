@@ -48,17 +48,17 @@ const LAND_MIX: Record<SeasonId, number> = {
 };
 
 const GRASS_ROOT: Record<SeasonId, THREE.Color> = {
-  spring: new THREE.Color('#4ca842'),
-  summer: new THREE.Color('#3e8a35'),
-  autumn: new THREE.Color('#8f6c28'),
-  winter: new THREE.Color('#b6cce0'),
+  spring: new THREE.Color('#3b7336'),
+  summer: new THREE.Color('#2d5d31'),
+  autumn: new THREE.Color('#7a5b26'),
+  winter: new THREE.Color('#aec4d8'),
 };
 
 const GRASS_TIP: Record<SeasonId, THREE.Color> = {
-  spring: new THREE.Color('#d8f278'),
-  summer: new THREE.Color('#c8e46a'),
-  autumn: new THREE.Color('#f4c454'),
-  winter: new THREE.Color('#f0f7ff'),
+  spring: new THREE.Color('#b0cf58'),
+  summer: new THREE.Color('#96ba48'),
+  autumn: new THREE.Color('#e2aa42'),
+  winter: new THREE.Color('#eaf3fc'),
 };
 
 const GRASS_SCALE: Record<SeasonId, number> = {
@@ -130,8 +130,8 @@ export class SeasonSystem {
     snowAmount: 0,
     landTint: new THREE.Color('#ffffff'),
     landTintMix: 0,
-    grassRootCol: new THREE.Color('#3e8a35'),
-    grassTipCol: new THREE.Color('#c8e46a'),
+    grassRootCol: new THREE.Color('#2d5d31'),
+    grassTipCol: new THREE.Color('#96ba48'),
     grassHeightScale: 1.0,
     skyWarmth: 0,
     fogTint: new THREE.Color('#bcdff5'),

@@ -111,11 +111,14 @@ export class HeroCharacter {
   private readonly shoeGroupsR: Record<AvatarShoesId, THREE.Group>;
   private readonly accessoryGroups: Record<AvatarAccessoryId, THREE.Group>;
 
-  // 动态配饰节点（精灵光翼扇动 & 漂浮气球摇曳）
+  // 动态配饰节点（精灵光翼扇动、漂浮气球摇曳 & 物理飘动渐变双尾围巾）
   private readonly wingL = new THREE.Group();
   private readonly wingR = new THREE.Group();
   private readonly balloonFloatPivot = new THREE.Group();
   private readonly scarfTailPivot = new THREE.Group();
+  private readonly scarfRibbonGeoA: THREE.BufferGeometry;
+  private readonly scarfRibbonGeoB: THREE.BufferGeometry;
+  private readonly scarfSegs = 11;
 
   private avatarConfig: AvatarConfig = { ...DEFAULT_AVATAR_CONFIG };
 
@@ -324,20 +327,62 @@ export class HeroCharacter {
     camGlass.position.set(0.195, 0.92, 0.345);
     accCamera.add(camStrap, camBody, camTop, camLens, camGlass);
 
-    // (c) 暖意飘逸围巾
+    // (c) 《云海四境》式暖意双尾渐变飘动围巾（11 段物理波浪丝带：绯橙→暖金渐变）
     const accScarf = new THREE.Group();
-    const scarfRing = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.068, 12, 24), this.accentCoralMat);
+    const scarfRing = new THREE.Mesh(new THREE.TorusGeometry(0.188, 0.068, 12, 24), this.accentCoralMat);
     scarfRing.rotation.x = Math.PI * 0.5;
     scarfRing.position.set(0, 1.46, 0.01);
-    this.scarfTailPivot.position.set(0.06, 1.42, -0.18);
-    const scarfTailA = new THREE.Mesh(new RoundedBoxGeometry(0.11, 0.42, 0.045, 2, 0.02), this.accentCoralMat);
-    scarfTailA.position.set(-0.04, -0.20, -0.04);
-    scarfTailA.rotation.x = 0.26;
-    const scarfTailB = new THREE.Mesh(new RoundedBoxGeometry(0.09, 0.32, 0.04, 2, 0.018), goldMat);
-    scarfTailB.position.set(0.06, -0.15, -0.02);
-    scarfTailB.rotation.set(0.22, 0, -0.14);
-    this.scarfTailPivot.add(scarfTailA, scarfTailB);
+
+    const buildScarfRibbonGeo = (segs: number, startHex: string, endHex: string): THREE.BufferGeometry => {
+      const geo = new THREE.BufferGeometry();
+      const verts = (segs + 1) * 2;
+      const positions = new Float32Array(verts * 3);
+      const colors = new Float32Array(verts * 3);
+      const indices: number[] = [];
+      const c0 = new THREE.Color(startHex);
+      const c1 = new THREE.Color(endHex);
+      const tmp = new THREE.Color();
+      for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        tmp.copy(c0).lerp(c1, Math.pow(t, 0.85));
+        for (let k = 0; k < 2; k++) {
+          const vi = (i * 2 + k) * 3;
+          colors[vi] = tmp.r;
+          colors[vi + 1] = tmp.g;
+          colors[vi + 2] = tmp.b;
+        }
+        if (i < segs) {
+          const a = i * 2;
+          indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+        }
+      }
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      geo.setIndex(indices);
+      return geo;
+    };
+
+    const scarfRibbonMat = toonMat({
+      vertexColors: true,
+      side: THREE.DoubleSide,
+      roughness: 0.62,
+      rim: 0.92,
+      roofMask: false,
+      snow: false,
+    });
+    this.scarfRibbonGeoA = buildScarfRibbonGeo(this.scarfSegs, '#e44d2a', '#ffb842');
+    this.scarfRibbonGeoB = buildScarfRibbonGeo(this.scarfSegs, '#d84528', '#ff9e38');
+    const scarfMeshA = new THREE.Mesh(this.scarfRibbonGeoA, scarfRibbonMat);
+    const scarfMeshB = new THREE.Mesh(this.scarfRibbonGeoB, scarfRibbonMat);
+    scarfMeshA.castShadow = true;
+    scarfMeshB.castShadow = true;
+    scarfMeshA.frustumCulled = false;
+    scarfMeshB.frustumCulled = false;
+
+    this.scarfTailPivot.position.set(0.05, 1.44, -0.20);
+    this.scarfTailPivot.add(scarfMeshA, scarfMeshB);
     accScarf.add(scarfRing, this.scarfTailPivot);
+    this.aoSkipObjects.push(scarfMeshA, scarfMeshB);
 
     // (d) 轻柔透明精灵光翼
     const accWings = new THREE.Group();
@@ -954,8 +999,63 @@ export class HeroCharacter {
       this.balloonFloatPivot.rotation.z = Math.sin(elapsed * 2.4) * 0.14;
       this.balloonFloatPivot.rotation.x = (state === 'run' ? -0.22 : 0) + Math.cos(elapsed * 1.9) * 0.09;
     }
-    if (this.accessoryGroups.scarf.visible) {
-      this.scarfTailPivot.rotation.x = (state === 'run' ? 0.32 : 0.08) + Math.sin(elapsed * 5.2) * 0.1;
+    // 骑行共享单车时自动飘起轻盈暖风围巾（即便装扮选了背包/相机也能感受《云海四境》级风感）
+    const scarfShown = this.avatarConfig.accessory === 'scarf' || state === 'bike';
+    this.accessoryGroups.scarf.visible = scarfShown;
+    if (scarfShown) {
+      const flowSpeed =
+        state === 'bike'
+          ? 0.55 + bikeSpeedRatio * 0.95
+          : state === 'run'
+            ? sprinting
+              ? 1.15
+              : 0.72
+            : state === 'row' || state === 'boat_passenger' || state === 'ride_dragon'
+              ? 0.62
+              : 0.28;
+      const updateRibbon = (
+        geo: THREE.BufferGeometry,
+        len: number,
+        baseWidth: number,
+        offsetX: number,
+        offsetY: number,
+        phaseShift: number
+      ) => {
+        const attr = geo.attributes.position as THREE.BufferAttribute;
+        const arr = attr.array as Float32Array;
+        const segs = this.scarfSegs;
+        for (let i = 0; i <= segs; i++) {
+          const t = i / segs;
+          const wave = Math.sin(elapsed * (3.6 + flowSpeed * 4.4) - t * 4.6 + phaseShift);
+          const wave2 = Math.cos(elapsed * (2.5 + flowSpeed * 3.1) - t * 3.4 + phaseShift * 1.4);
+          // 静止时优雅轻垂侧飘，移动/骑行时向后展开翻飞
+          const backDist = t * len * (0.45 + Math.min(1, flowSpeed) * 0.62);
+          const dropY = -t * len * Math.max(0.08, 0.52 - flowSpeed * 0.36) + wave * (0.04 + flowSpeed * 0.075) * t;
+          const sideX =
+            offsetX +
+            t * (0.28 + (1 - Math.min(1, flowSpeed)) * 0.24) +
+            wave2 * (0.065 + flowSpeed * 0.09) * t;
+          const z = -backDist;
+          const y = offsetY + dropY;
+          const halfW = baseWidth * (0.65 + Math.sin(t * Math.PI * 0.78) * 0.52) * (1 - t * 0.26) * 0.5;
+          const twist = wave * 0.42 * t;
+          const dx = Math.cos(twist) * halfW;
+          const dy = Math.sin(twist) * halfW;
+
+          const i0 = i * 6;
+          arr[i0] = sideX - dx;
+          arr[i0 + 1] = y - dy;
+          arr[i0 + 2] = z;
+          arr[i0 + 3] = sideX + dx;
+          arr[i0 + 4] = y + dy;
+          arr[i0 + 5] = z;
+        }
+        attr.needsUpdate = true;
+        geo.computeVertexNormals();
+      };
+
+      updateRibbon(this.scarfRibbonGeoA, 1.46, 0.17, 0.04, 0.0, 0.0);
+      updateRibbon(this.scarfRibbonGeoB, 1.12, 0.13, -0.05, -0.04, 1.75);
     }
 
     // 重置基础朝向与遥控器显示

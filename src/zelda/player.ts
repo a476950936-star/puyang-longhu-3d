@@ -656,6 +656,7 @@ export class PlayerController {
 
   public teleportNear(tx: number, tz: number): void {
     if (this.activity === 'bike') this.dismountBike();
+    if (this.activity === 'boat_passenger') this.leaveCoopBoatPassenger();
     if (this.activity === 'row' || this.activity === 'ferry' || this.activity === 'ride_dragon') {
       this.disembarkBoat();
     }
@@ -663,6 +664,31 @@ export class PlayerController {
     this.moveTarget = null;
     this.velocityY = 0;
     this.onBridge = false;
+
+    // 若目标点正位于跨湖拱桥桥面/引桥上，直接精准落位桥面（绝不掉进桥下水面）
+    if (isOnBridgeRoad(tx, tz)) {
+      const bridgeY = getWalkableHeight(tx, tz, { allowBridge: true });
+      this.onBridge = true;
+      this.activity = 'run';
+      this.grounded = true;
+      this.position.set(tx, bridgeY, tz);
+      this.yaw = Math.PI;
+      this.heroGroup.position.copy(this.position);
+      this.heroGroup.rotation.set(0, this.yaw, 0);
+      return;
+    }
+
+    // 若目标点就在木栈道码头上，直接落位码头
+    const directDockY = getDockHeight(tx, tz);
+    if (directDockY !== null) {
+      this.activity = 'run';
+      this.grounded = true;
+      this.position.set(tx, directDockY, tz);
+      this.yaw = Math.PI;
+      this.heroGroup.position.copy(this.position);
+      this.heroGroup.rotation.set(0, this.yaw, 0);
+      return;
+    }
 
     let bestX = tx;
     let bestZ = tz + 2.8;
@@ -968,6 +994,24 @@ export class PlayerController {
     if (near && this.activity !== 'swim') {
       this.mountBikeByIndex(near.index);
       return true;
+    }
+
+    // 若玩家已在陆地/绿道/拱桥上，直接就地召来一辆单车开骑，不把玩家传送离开当前景点
+    if (this.activity !== 'swim') {
+      const anyBike = this.bicycles.findNearestBike(this.position, 999);
+      if (anyBike) {
+        const stayPos = this.position.clone();
+        const stayBridge = this.onBridge || isOnBridgeRoad(stayPos.x, stayPos.z);
+        this.mountBikeByIndex(anyBike.index);
+        this.position.copy(stayPos);
+        this.onBridge = stayBridge;
+        this.position.y = getWalkableHeight(stayPos.x, stayPos.z, {
+          allowBridge: stayBridge,
+          currentY: stayPos.y,
+        });
+        this.heroGroup.position.copy(this.position);
+        return true;
+      }
     }
 
     const fallback = this.bicycles.findNearestBike(new THREE.Vector3(65, 1.3, 65), 999);

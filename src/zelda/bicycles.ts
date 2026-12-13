@@ -20,9 +20,11 @@ export const BIKE_GRIP_IN_STEER = new THREE.Vector3(0.27, 0.26, -0.14);
 const BIKE_SPAWN_SPECS: BikeSpawnSpec[] = [
   { x: 65, z: 65, yaw: 1.38, color: 'cyan' },
   { x: 91, z: 72, yaw: -1.42, color: 'yellow' },
+  { x: -16, z: 66.2, yaw: 1.52, color: 'cyan' },
   { x: 39, z: 62, yaw: 0.15, color: 'cyan' },
   { x: -62, z: 60, yaw: 0.22, color: 'yellow' },
   { x: 136, z: 79, yaw: 1.65, color: 'cyan' },
+  { x: 152, z: 81.8, yaw: -1.52, color: 'yellow' },
   { x: 186, z: 86, yaw: -1.55, color: 'yellow' },
 ];
 

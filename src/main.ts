@@ -17,6 +17,7 @@ import { MultiplayerPanel } from './ui/multiplayerPanel';
 import { PostcardModal } from './ui/postcardModal';
 import { EntryCover } from './ui/entryCover';
 import { WardrobeStudio } from './ui/wardrobeStudio';
+import { WorldMapModal } from './ui/worldMapModal';
 import { HERO_PALETTES, MP_EMOTES, MultiplayerClient, type MpEmoteId } from './multiplayer/multiplayerClient';
 import { randomizeAvatarConfig, type AvatarConfig } from './zelda/avatarConfig';
 import { decodeLanternsFromParam, type LanternKind, type LanternStyleIndex } from './zelda/lanterns';
@@ -53,7 +54,7 @@ function bootstrap(): void {
 
   const params = new URLSearchParams(window.location.search);
   const initialView = params.get('view') ?? 'panorama';
-  const initialHours = params.has('time') ? parseFloat(params.get('time')!) : 10.0; // 默认 10:00 晴朗上午
+  const initialHours = params.has('time') ? parseFloat(params.get('time')!) : 15.75; // 默认 15:45 黄金暖阳斜影时刻
   const initialSeason = parseSeasonId(params.get('season'));
   const initialPlayMode = params.get('mode') === 'play';
   const isMobile = window.innerWidth < 768;
@@ -66,7 +67,7 @@ function bootstrap(): void {
         ? 'smooth'
         : 'high';
 
-  let currentHours = Number.isFinite(initialHours) ? initialHours : 10.0;
+  let currentHours = Number.isFinite(initialHours) ? initialHours : 15.75;
   let timePlaying = false;
   let fogScale = 1.0;
   let rainEnabled = params.get('rain') === '1';
@@ -1326,6 +1327,9 @@ function bootstrap(): void {
       rightDock.sync({ hours: currentHours, timePlaying: false });
       director.flyToPose(new THREE.Vector3(156, 16, 48), new THREE.Vector3(268, 22, -40), 0.9);
     },
+    onOpenWorldMap() {
+      worldMapModal.open();
+    },
     onJoystickMove(nx, ny) {
       longhuScene.player.setJoystick(nx, ny);
     },
@@ -1334,6 +1338,20 @@ function bootstrap(): void {
     },
     onBikeBell() {
       longhuScene.player.ringBikeBell();
+    },
+  });
+
+  const worldMapModal = new WorldMapModal(appEl, {
+    getSelfPos: () => ({ x: longhuScene.player.position.x, z: longhuScene.player.position.z }),
+    getPeers: () => multiplayer.getSnapshot().peers,
+    onTeleportToLandmark(lm) {
+      warpLocalToPoint(lm.x, lm.z, lm.name);
+      if (lm.id === 'admin_plaza') {
+        playHud.showNotice('✨ 已抵达市政服务中心广场（切蓝调夜景可观赏全幕墙灯光秀）');
+      }
+    },
+    onTeleportToPoint(x, z, label) {
+      warpLocalToPoint(x, z, label);
     },
   });
 
@@ -1435,6 +1453,9 @@ function bootstrap(): void {
       },
       onOpenWardrobe() {
         openWardrobeStudio(false);
+      },
+      onOpenWorldMap() {
+        worldMapModal.open();
       },
       onOpenMultiplayer() {
         multiplayerPanel.openDialog();
@@ -1609,6 +1630,9 @@ function bootstrap(): void {
     if (coverMode || wardrobeMode) return;
     if (e.key === 'h' || e.key === 'H') {
       document.body.classList.toggle('ui-hidden');
+    } else if (e.key === 'm' || e.key === 'M') {
+      e.preventDefault();
+      worldMapModal.toggle();
     } else if (e.key === 'y' || e.key === 'Y') {
       e.preventDefault();
       multiplayerPanel.focusChatInput();

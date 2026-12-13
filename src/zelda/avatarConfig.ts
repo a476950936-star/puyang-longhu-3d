@@ -79,7 +79,7 @@ export const DEFAULT_AVATAR_CONFIG: AvatarConfig = {
   outfit: 'jacket',
   colorIdx: 0,
   shoes: 'sneaker',
-  accessory: 'backpack',
+  accessory: 'scarf',
 };
 
 const AVATAR_STORAGE_KEY = 'puyang_longhu_avatar_v1';
