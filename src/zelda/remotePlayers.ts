@@ -34,6 +34,7 @@ interface RemotePeerVisual {
   id: string;
   name: string;
   colorIdx: number;
+  avPacked: string;
   root: THREE.Group;
   hero: HeroCharacter;
   ringMesh: THREE.Mesh;
@@ -209,10 +210,11 @@ export class RemotePlayersManager {
     const existing = this.peers.get(summary.id);
     if (existing) {
       existing.name = summary.name;
-      if (existing.colorIdx !== summary.colorIdx) {
+      if (existing.avPacked !== summary.avPacked || existing.colorIdx !== summary.colorIdx) {
+        existing.avPacked = summary.avPacked;
         existing.colorIdx = summary.colorIdx;
         const pal = HERO_PALETTES[summary.colorIdx] ?? HERO_PALETTES[0];
-        existing.hero.setPalette(pal);
+        existing.hero.applyAvatar(summary.avatar);
         existing.ringMat.color.set(pal.swatch);
       }
       return existing;
@@ -221,6 +223,7 @@ export class RemotePlayersManager {
     const pal = HERO_PALETTES[summary.colorIdx] ?? HERO_PALETTES[0];
     const root = new THREE.Group();
     const hero = new HeroCharacter(pal);
+    hero.applyAvatar(summary.avatar);
     root.add(hero.root);
 
     const ringMat = new THREE.MeshBasicMaterial({
@@ -261,12 +264,13 @@ export class RemotePlayersManager {
     root.position.set(summary.x, summary.y, summary.z);
     root.rotation.y = summary.yaw;
     this.group.add(root);
-    this.aoSkipObjects.push(ringMesh, flashlightCone);
+    this.aoSkipObjects.push(ringMesh, flashlightCone, ...hero.aoSkipObjects);
 
     const visual: RemotePeerVisual = {
       id: summary.id,
       name: summary.name,
       colorIdx: summary.colorIdx,
+      avPacked: summary.avPacked,
       root,
       hero,
       ringMesh,
@@ -329,7 +333,7 @@ export class RemotePlayersManager {
     const p = this.peers.get(peerId);
     if (!p) return;
     this.group.remove(p.root);
-    const skipSet = new Set<THREE.Object3D>([p.ringMesh, p.flashlightCone]);
+    const skipSet = new Set<THREE.Object3D>([p.ringMesh, p.flashlightCone, ...p.hero.aoSkipObjects]);
     for (let i = this.aoSkipObjects.length - 1; i >= 0; i--) {
       if (skipSet.has(this.aoSkipObjects[i])) {
         this.aoSkipObjects.splice(i, 1);

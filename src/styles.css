@@ -2155,3 +2155,548 @@ dialog.postcard-dialog::backdrop {
     font-size: 11px;
   }
 }
+
+
+/* ============================================================================
+ * 游戏级实时 3D 进入封面 (#entry-cover) 与 3D 旅人换装间 (#wardrobe-studio)
+ * ============================================================================ */
+body.cover-mode-active #brand-header,
+body.cover-mode-active #right-dock,
+body.cover-mode-active #play-hud,
+body.cover-mode-active #drone-hud,
+body.cover-mode-active .mp-status-pill,
+body.cover-mode-active .mp-chat-drawer,
+body.cover-mode-active .mp-label-layer,
+body.wardrobe-mode-active #right-dock,
+body.wardrobe-mode-active #play-hud,
+body.wardrobe-mode-active #drone-hud,
+body.wardrobe-mode-active .mp-status-pill,
+body.wardrobe-mode-active .mp-chat-drawer,
+body.wardrobe-mode-active .mp-label-layer {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#entry-cover {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: radial-gradient(circle at 50% 42%, rgba(12, 20, 34, 0.14) 0%, rgba(10, 16, 28, 0.62) 100%);
+  pointer-events: auto;
+}
+
+#entry-cover[hidden],
+#wardrobe-studio[hidden] {
+  display: none;
+}
+
+.cover-hero-card {
+  width: min(560px, 100%);
+  padding: 26px 26px 22px;
+  border-radius: 26px;
+  background: rgba(14, 21, 34, 0.56);
+  border: 1px solid rgba(255, 226, 168, 0.34);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 13px;
+}
+
+.cover-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.cover-online-pill,
+.cover-invite-pill {
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.10);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #f3f7ff;
+}
+
+.cover-invite-pill {
+  background: rgba(244, 184, 106, 0.28);
+  border-color: rgba(255, 216, 132, 0.8);
+  color: #fff6df;
+}
+
+.cover-eyebrow {
+  font-size: 11px;
+  letter-spacing: 0.26em;
+  color: rgba(255, 222, 158, 0.88);
+  font-weight: 600;
+}
+
+.cover-title {
+  font-size: clamp(28px, 4.8vw, 42px);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #ffffff;
+  text-shadow: 0 6px 26px rgba(10, 18, 32, 0.62);
+  margin: 0;
+  line-height: 1.15;
+}
+
+.cover-title-dot {
+  color: var(--accent-gold-strong);
+}
+
+.cover-subtitle {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.86);
+  line-height: 1.5;
+  max-width: 440px;
+}
+
+.cover-profile-box {
+  width: 100%;
+  padding: 11px 13px;
+  border-radius: 16px;
+  background: rgba(8, 13, 22, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.cover-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cover-color-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.16);
+}
+
+.cover-name-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.07);
+  color: #fff;
+  font-size: 13px;
+  outline: none;
+}
+
+.cover-name-input:focus {
+  border-color: rgba(255, 214, 128, 0.88);
+}
+
+.cover-mini-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 214, 128, 0.52);
+  background: rgba(244, 184, 106, 0.2);
+  color: #fff4da;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 6px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cover-mini-btn:hover {
+  background: rgba(244, 184, 106, 0.34);
+}
+
+.cover-avatar-summary {
+  font-size: 11.5px;
+  color: rgba(255, 232, 186, 0.88);
+  text-align: left;
+  padding-left: 20px;
+}
+
+.cover-cta-row {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  justify-content: center;
+  margin-top: 2px;
+}
+
+.cover-btn {
+  appearance: none;
+  border-radius: 999px;
+  padding: 11px 18px;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.14s ease, box-shadow 0.18s ease, background 0.18s ease;
+}
+
+.cover-btn:hover {
+  transform: translateY(-1px);
+}
+
+.cover-btn.primary {
+  flex: 1 1 200px;
+  border: 1px solid rgba(255, 224, 150, 0.92);
+  background: linear-gradient(135deg, rgba(248, 174, 78, 0.94), rgba(235, 98, 124, 0.92));
+  color: #fff;
+  box-shadow: 0 10px 28px rgba(238, 124, 96, 0.42);
+}
+
+.cover-btn.secondary {
+  flex: 1 1 140px;
+  border: 1px solid rgba(126, 214, 255, 0.72);
+  background: rgba(48, 134, 198, 0.34);
+  color: #eef9ff;
+}
+
+.cover-btn.ghost {
+  flex: 1 1 130px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.cover-footer-hint {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.66);
+}
+
+/* 3D 旅人换装间布局 */
+#wardrobe-studio {
+  position: fixed;
+  inset: 0;
+  z-index: 54;
+  pointer-events: none;
+}
+
+.wardrobe-stage-bar {
+  position: fixed;
+  left: max(22px, env(safe-area-inset-left));
+  bottom: max(22px, env(safe-area-inset-bottom));
+  width: calc(100vw - 410px);
+  max-width: 620px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.wardrobe-stage-hint {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(14, 20, 32, 0.64);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(10px);
+  font-size: 11.5px;
+  color: rgba(255, 244, 218, 0.92);
+}
+
+.wardrobe-stage-btns {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px;
+  pointer-events: auto;
+}
+
+.wardrobe-stage-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(16, 22, 34, 0.74);
+  backdrop-filter: blur(12px);
+  color: #f6f9ff;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.wardrobe-stage-btn:hover {
+  background: rgba(244, 184, 106, 0.28);
+  border-color: rgba(255, 214, 130, 0.85);
+}
+
+.wardrobe-panel {
+  position: fixed;
+  top: max(16px, env(safe-area-inset-top));
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  width: 356px;
+  padding: 15px;
+  border-radius: 22px;
+  background: rgba(15, 22, 35, 0.82);
+  border: 1px solid rgba(255, 218, 148, 0.34);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.48);
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  color: #fff;
+}
+
+.wardrobe-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.wardrobe-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #fff4d8;
+  margin: 0;
+}
+
+.wardrobe-base-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+.wardrobe-name-row {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+
+.wardrobe-gender-seg {
+  display: inline-flex;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 10px;
+  background: rgba(10, 14, 22, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.wardrobe-gender-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wardrobe-gender-btn.active {
+  background: rgba(244, 184, 106, 0.34);
+  color: #fff7e2;
+}
+
+.wardrobe-swatch-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.wardrobe-swatch-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wardrobe-mini-lbl {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.72);
+  width: 28px;
+  flex-shrink: 0;
+}
+
+.wardrobe-dot-btn {
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.32);
+  background: var(--swatch);
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease;
+}
+
+.wardrobe-dot-btn.active {
+  transform: scale(1.16);
+  border-color: #fff;
+  box-shadow: 0 0 0 3px rgba(244, 184, 106, 0.55);
+}
+
+/* 单行横向滚动无障碍 Tablist（选中项由伪元素 border-block-end 指示，不改变尺寸） */
+.wardrobe-tablist {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scroll-snap-type: inline proximity;
+  scrollbar-width: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.wardrobe-tablist::-webkit-scrollbar {
+  display: none;
+}
+
+.wardrobe-tab-btn {
+  position: relative;
+  flex: none;
+  scroll-snap-align: start;
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px 8px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wardrobe-tab-btn:hover {
+  color: #fff;
+}
+
+.wardrobe-tab-btn[aria-selected="true"] {
+  color: #ffe39e;
+}
+
+.wardrobe-tab-btn[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 8px 0;
+  border-block-end: 3px solid var(--accent-gold-strong);
+}
+
+.wardrobe-panels-host {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* 不在 role="tabpanel" 自身写 padding/border/margin/background，避免 hidden="until-found" 出现空白条 */
+.wardrobe-tabpanel {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.wardrobe-option-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 4px 2px 6px;
+}
+
+.wardrobe-opt-card {
+  appearance: none;
+  text-align: left;
+  padding: 10px 10px 9px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.wardrobe-opt-card:hover {
+  transform: translateY(-1px);
+  background: rgba(255, 255, 255, 0.11);
+}
+
+.wardrobe-opt-card.active {
+  background: rgba(244, 184, 106, 0.25);
+  border-color: rgba(255, 214, 130, 0.92);
+  box-shadow: 0 6px 18px rgba(244, 184, 106, 0.22);
+}
+
+.wardrobe-opt-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.wardrobe-opt-icon {
+  font-size: 20px;
+  line-height: 1;
+}
+
+.wardrobe-opt-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(235, 98, 124, 0.34);
+  border: 1px solid rgba(255, 168, 188, 0.65);
+  color: #ffe8ee;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.wardrobe-opt-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #fff9ec;
+}
+
+.wardrobe-opt-desc {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.72);
+  line-height: 1.3;
+}
+
+.wardrobe-foot {
+  display: flex;
+}
+
+.wardrobe-confirm-btn {
+  width: 100%;
+}
+
+@media (max-width: 900px) {
+  .wardrobe-stage-bar {
+    left: 12px;
+    right: 12px;
+    width: auto;
+    bottom: auto;
+    top: max(12px, env(safe-area-inset-top));
+  }
+  .wardrobe-stage-hint {
+    display: none;
+  }
+  .wardrobe-panel {
+    top: auto;
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    width: auto;
+    height: 52vh;
+    padding: 12px;
+  }
+}

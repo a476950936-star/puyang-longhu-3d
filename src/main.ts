@@ -15,7 +15,10 @@ import { RightControlDock, type DockSection, type QualityTier } from './ui/right
 import { LanternModal } from './ui/lanternModal';
 import { MultiplayerPanel } from './ui/multiplayerPanel';
 import { PostcardModal } from './ui/postcardModal';
+import { EntryCover } from './ui/entryCover';
+import { WardrobeStudio } from './ui/wardrobeStudio';
 import { HERO_PALETTES, MP_EMOTES, MultiplayerClient, type MpEmoteId } from './multiplayer/multiplayerClient';
+import { randomizeAvatarConfig, type AvatarConfig } from './zelda/avatarConfig';
 import { decodeLanternsFromParam, type LanternKind, type LanternStyleIndex } from './zelda/lanterns';
 import { FIREWORK_STYLE_LABELS } from './zelda/fireworks';
 import type { DrivableBoatKind } from './zelda/player';
@@ -71,6 +74,14 @@ function bootstrap(): void {
   let activeSection: DockSection = 'overview';
   let playMode = false;
   let droneMode = false;
+  let coverMode = false;
+  let wardrobeMode = false;
+  let wardrobeTargetYaw = 0.22;
+  let wardrobeCurrentYaw = 0.22;
+  let wardrobeDragging = false;
+  let wardrobeLastX = 0;
+  const wardrobeCamPos = new THREE.Vector3();
+  const wardrobeLookTarget = new THREE.Vector3();
   const seasonSystem = new SeasonSystem(initialSeason);
 
   if (params.get('ui') === '0') {
@@ -448,7 +459,7 @@ function bootstrap(): void {
   let lastClickTime = 0;
 
   function pickAndFocus(clientX: number, clientY: number, closeUp: boolean): void {
-    if (droneMode) return;
+    if (droneMode || coverMode || wardrobeMode) return;
     const rect = renderer.domElement.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
@@ -481,12 +492,26 @@ function bootstrap(): void {
 
   renderer.domElement.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
+    if (wardrobeMode) {
+      wardrobeDragging = true;
+      wardrobeLastX = e.clientX;
+      return;
+    }
     pointerDownX = e.clientX;
     pointerDownY = e.clientY;
     pointerDownTime = performance.now();
   });
+  window.addEventListener('pointermove', (e) => {
+    if (!wardrobeMode || !wardrobeDragging) return;
+    const dx = e.clientX - wardrobeLastX;
+    wardrobeLastX = e.clientX;
+    wardrobeTargetYaw += dx * 0.012;
+  });
+  window.addEventListener('pointerup', () => {
+    wardrobeDragging = false;
+  });
   renderer.domElement.addEventListener('pointerup', (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || wardrobeMode || coverMode) return;
     const dist = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
     const holdMs = performance.now() - pointerDownTime;
     if (dist < 5 && holdMs < 320) {
@@ -497,10 +522,12 @@ function bootstrap(): void {
     }
   });
 
-  // 7. 游玩 HUD、无人机取景 HUD、祈愿放灯弹窗、多人联机面板、打卡明信片与右侧悬浮操控栏
+  // 7. 游玩 HUD、无人机取景 HUD、祈愿放灯弹窗、多人联机面板、进入封面、3D换装间与右侧悬浮操控栏
   const appEl = document.getElementById('app')!;
   let multiplayerPanel!: MultiplayerPanel;
   let rightDock!: RightControlDock;
+  let entryCover!: EntryCover;
+  let wardrobeStudio!: WardrobeStudio;
   let pendingPostcardCapture = false;
   const tmpFxPos = new THREE.Vector3();
 
@@ -590,6 +617,72 @@ function bootstrap(): void {
     syncAllDockModes();
     playHud.sync(longhuScene.player.getSnapshot());
     playHud.showNotice(`🎯 已汇合至【${label}】！`);
+  }
+
+  function openEntryCover(): void {
+    if (wardrobeMode) exitWardrobe(false);
+    if (droneMode) setDroneMode(false);
+    coverMode = true;
+    director.controls.enabled = false;
+    entryCover.sync(multiplayer.getSnapshot(), multiplayer.getAvatar());
+    entryCover.show();
+  }
+
+  function enterGameFromCover(targetMode: 'play' | 'overview', nickname?: string): void {
+    if (typeof nickname === 'string' && nickname.trim()) {
+      multiplayer.setAvatar(multiplayer.getAvatar(), nickname);
+    }
+    coverMode = false;
+    entryCover.hide();
+    director.controls.enabled = true;
+    if (targetMode === 'play') {
+      setPlayMode(true);
+    } else {
+      setPlayMode(false);
+      selectPreset(activePreset, false);
+    }
+  }
+
+  function openWardrobeStudio(fromCover: boolean): void {
+    if (droneMode) setDroneMode(false);
+    coverMode = false;
+    entryCover.hide();
+    wardrobeMode = true;
+    wardrobeTargetYaw = 0.24;
+    wardrobeCurrentYaw = 0.24;
+    director.controls.enabled = false;
+    longhuScene.player.setWardrobePreview(true, wardrobeTargetYaw);
+    // 立即对准全身特写机位，避免从高空飞越楼房穿模
+    const p = longhuScene.player.position;
+    const narrow = window.innerWidth <= 900;
+    const xShift = narrow ? 0 : 0.92;
+    wardrobeCamPos.set(p.x + xShift, p.y + (narrow ? 0.95 : 1.32), p.z + (narrow ? 5.2 : 4.55));
+    wardrobeLookTarget.set(p.x + xShift, p.y + (narrow ? 0.45 : 0.96), p.z);
+    camera.position.copy(wardrobeCamPos);
+    director.controls.target.copy(wardrobeLookTarget);
+    camera.lookAt(wardrobeLookTarget);
+    const snap = multiplayer.getSnapshot();
+    wardrobeStudio.show(snap.selfAvatar, snap.selfName, fromCover);
+  }
+
+  function exitWardrobe(enterPlayIfFromCover: boolean, fromCover = false): void {
+    wardrobeMode = false;
+    wardrobeDragging = false;
+    wardrobeStudio.close();
+    longhuScene.player.setWardrobePreview(false);
+    if (fromCover && !enterPlayIfFromCover) {
+      openEntryCover();
+      return;
+    }
+    director.controls.enabled = true;
+    if (enterPlayIfFromCover) {
+      setPlayMode(true);
+      snapThirdPersonCamera(14.5, 5.6);
+    } else if (playMode) {
+      snapThirdPersonCamera(14.5, 5.6);
+    }
+    syncAllDockModes();
+    playHud.sync(longhuScene.player.getSnapshot());
   }
 
   const multiplayer: MultiplayerClient = new MultiplayerClient(params.get('room'), {
@@ -686,6 +779,7 @@ function bootstrap(): void {
     onSnapshotChange(snap) {
       multiplayerPanel?.syncSnapshot(snap);
       rightDock?.sync({ onlineCount: snap.onlineCount });
+      entryCover?.sync(snap, snap.selfAvatar);
     },
   });
 
@@ -699,8 +793,7 @@ function bootstrap(): void {
     },
     onUpdateProfile(name, colorIdx) {
       multiplayer.setProfile(name, colorIdx);
-      const pal = HERO_PALETTES[colorIdx] ?? HERO_PALETTES[0];
-      longhuScene.player.hero.setPalette(pal);
+      longhuScene.player.hero.applyAvatar(multiplayer.getAvatar());
     },
     onSwitchRoom(roomId) {
       longhuScene.remotePlayers.clearAll();
@@ -751,6 +844,9 @@ function bootstrap(): void {
     onCapturePostcard() {
       pendingPostcardCapture = true;
     },
+    onOpenWardrobe() {
+      openWardrobeStudio(false);
+    },
     getSelfStats: () => {
       const ps = longhuScene.player.getSnapshot();
       return { fc: ps.totalFishCaught, cc: ps.cicadaCount, hf: multiplayer.getHighFiveCount() };
@@ -762,12 +858,66 @@ function bootstrap(): void {
     onGetInviteUrl: () => multiplayer.getInviteUrl(),
   });
 
+  entryCover = new EntryCover(appEl, Boolean(params.get('room')), {
+    onStartPlay(nickname) {
+      enterGameFromCover('play', nickname);
+    },
+    onStartOverview(nickname) {
+      enterGameFromCover('overview', nickname);
+    },
+    onOpenWardrobe(nickname) {
+      if (nickname.trim()) multiplayer.setAvatar(multiplayer.getAvatar(), nickname);
+      openWardrobeStudio(true);
+    },
+    onRandomizeAvatar() {
+      const rand = randomizeAvatarConfig();
+      multiplayer.setAvatar(rand);
+      longhuScene.player.hero.applyAvatar(rand);
+      entryCover.sync(multiplayer.getSnapshot(), rand);
+    },
+    onNicknameChange(nickname) {
+      if (nickname.trim()) multiplayer.setAvatar(multiplayer.getAvatar(), nickname);
+    },
+  });
+
+  wardrobeStudio = new WardrobeStudio(
+    appEl,
+    multiplayer.getAvatar(),
+    multiplayer.getSnapshot().selfName,
+    {
+      onChangeAvatar(next, nickname) {
+        const saved = multiplayer.setAvatar(next, nickname.trim() ? nickname : undefined);
+        longhuScene.player.hero.applyAvatar(saved);
+      },
+      onRotateDelta(deltaRad) {
+        wardrobeTargetYaw += deltaRad;
+      },
+      onFlipBack() {
+        wardrobeTargetYaw += Math.PI;
+      },
+      onPreviewEmote() {
+        longhuScene.player.triggerSocialEmote(Math.random() > 0.45 ? 'wave' : 'cheer');
+        ambientAudio.playSocialPing();
+      },
+      onConfirm(avatar, nickname, fromCover) {
+        const saved = multiplayer.setAvatar(avatar, nickname.trim() ? nickname : undefined);
+        longhuScene.player.hero.applyAvatar(saved);
+        exitWardrobe(true, fromCover);
+        playHud.showNotice('✨ 旅人新装扮已保存并实时同步给全房好友！');
+      },
+      onCancel(fromCover) {
+        exitWardrobe(false, fromCover);
+      },
+    }
+  );
+
   {
     const initMp = multiplayer.getSnapshot();
     longhuScene.player.setDragonSeatSlot(hashSeatSlot(initMp.selfId));
-    longhuScene.player.hero.setPalette(HERO_PALETTES[initMp.selfColorIdx] ?? HERO_PALETTES[0]);
+    longhuScene.player.hero.applyAvatar(initMp.selfAvatar);
     multiplayerPanel.syncSnapshot(initMp);
     multiplayerPanel.syncChatFeed(multiplayer.getChatFeed(), false);
+    entryCover.sync(initMp, initMp.selfAvatar);
   }
 
   const lanternModal = new LanternModal(appEl, {
@@ -993,6 +1143,9 @@ function bootstrap(): void {
       onToggleFlashlight() {
         toggleFlashlightHunt();
       },
+      onOpenWardrobe() {
+        openWardrobeStudio(false);
+      },
       onOpenMultiplayer() {
         multiplayerPanel.openDialog();
       },
@@ -1148,8 +1301,22 @@ function bootstrap(): void {
     }
   }
 
+  const shouldShowCover =
+    !params.has('skipCover') &&
+    params.get('ui') !== '0' &&
+    !params.has('cam') &&
+    !params.has('lantern') &&
+    !params.has('x') &&
+    !params.has('z') &&
+    !params.has('view') &&
+    params.get('mode') !== 'drone';
+  if (shouldShowCover) {
+    openEntryCover();
+  }
+
   window.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (coverMode || wardrobeMode) return;
     if (e.key === 'h' || e.key === 'H') {
       document.body.classList.toggle('ui-hidden');
     } else if (e.key === 'y' || e.key === 'Y') {
@@ -1309,6 +1476,14 @@ function bootstrap(): void {
     capturePostcard: () => {
       pendingPostcardCapture = true;
     },
+    openCover: () => openEntryCover(),
+    openWardrobe: () => openWardrobeStudio(false),
+    setAvatar: (partial: Partial<AvatarConfig>) => {
+      const saved = multiplayer.setAvatar(partial);
+      longhuScene.player.hero.applyAvatar(saved);
+      return saved;
+    },
+    getAvatar: () => multiplayer.getAvatar(),
     getState: () => ({
       activePreset,
       playMode,
@@ -1365,7 +1540,25 @@ function bootstrap(): void {
     const playerWake = longhuScene.player.update(dt, elapsed, camera, director.controls.target, todState.nightFactor);
     longhuScene.setPlayerWake(playerWake);
 
-    if (!droneMode) {
+    if (coverMode) {
+      // 封面动态电影环拍龙湖开阔湖面全景（避开南岸住宅楼群，直览波光湖面、游龙、音乐喷泉与北岸天际线）
+      const ang = elapsed * 0.10;
+      camera.position.set(54 + Math.sin(ang) * 78, 48 + Math.sin(elapsed * 0.16) * 5, 96 + Math.cos(ang) * 16);
+      director.controls.target.set(62, 6, -30);
+      camera.lookAt(director.controls.target);
+    } else if (wardrobeMode) {
+      // 3D 换装间全身近景转台特写（从龙角帽到荧光鞋完整入镜，避开右侧换装面板）
+      wardrobeCurrentYaw += (wardrobeTargetYaw - wardrobeCurrentYaw) * Math.min(1, dt * 11);
+      longhuScene.player.setPreviewYaw(wardrobeCurrentYaw);
+      const p = longhuScene.player.position;
+      const narrow = window.innerWidth <= 900;
+      const xShift = narrow ? 0 : 0.92;
+      wardrobeCamPos.set(p.x + xShift, p.y + (narrow ? 0.95 : 1.32), p.z + (narrow ? 5.2 : 4.55));
+      wardrobeLookTarget.set(p.x + xShift, p.y + (narrow ? 0.45 : 0.96), p.z);
+      camera.position.lerp(wardrobeCamPos, Math.min(1, dt * 8));
+      director.controls.target.lerp(wardrobeLookTarget, Math.min(1, dt * 8));
+      camera.lookAt(director.controls.target);
+    } else if (!droneMode) {
       director.update(dt, longhuScene);
     }
 

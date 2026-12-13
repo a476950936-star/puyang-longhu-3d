@@ -28,6 +28,7 @@ export interface RightDockCallbacks {
   onOpenLanternModal: () => void;
   onFeedFishBirds: () => void;
   onToggleFlashlight: () => void;
+  onOpenWardrobe: () => void;
   onOpenMultiplayer: () => void;
   onTimeChange: (hours: number) => void;
   onToggleTimePlay: () => void;
@@ -320,7 +321,14 @@ export class RightControlDock {
     this.multiplayerBtn.title = '打开多人联机大厅、换装、房间频道与邀请好友同游';
     this.multiplayerBtn.addEventListener('click', () => callbacks.onOpenMultiplayer());
 
-    this.playBody.append(modeSection, boatTitle, boatList, lakeRow, this.flashlightBtn, this.multiplayerBtn);
+    const wardrobeBtn = document.createElement('button');
+    wardrobeBtn.type = 'button';
+    wardrobeBtn.className = 'pill-btn dock-sub-btn';
+    wardrobeBtn.textContent = '👗 3D 旅人换装';
+    wardrobeBtn.title = '打开 360° 3D 换装间，定制性别、帽子、眼镜、服饰、鞋履与配饰';
+    wardrobeBtn.addEventListener('click', () => callbacks.onOpenWardrobe());
+
+    this.playBody.append(modeSection, boatTitle, boatList, lakeRow, this.flashlightBtn, wardrobeBtn, this.multiplayerBtn);
     panel.appendChild(this.playBody);
 
     const div2 = document.createElement('div');

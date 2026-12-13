@@ -1,4 +1,12 @@
 import type { HeroAnimState } from '../zelda/heroModel';
+import {
+  loadAvatarConfig,
+  packAvatarConfig,
+  sanitizeAvatarConfig,
+  saveAvatarConfig,
+  unpackAvatarConfig,
+  type AvatarConfig,
+} from '../zelda/avatarConfig';
 import type { FireworkStyle } from '../zelda/fireworks';
 import type { LanternKind, LanternStyleIndex } from '../zelda/lanterns';
 import type { DrivableBoatKind } from '../zelda/player';
@@ -76,6 +84,8 @@ export interface RemotePeerSummary {
   id: string;
   name: string;
   colorIdx: number;
+  avatar: AvatarConfig;
+  avPacked: string;
   x: number;
   y: number;
   z: number;
@@ -104,6 +114,7 @@ export interface MultiplayerSnapshot {
   selfId: string;
   selfName: string;
   selfColorIdx: number;
+  selfAvatar: AvatarConfig;
   selfHighFives: number;
   roomId: string;
   roomLabel: string;
@@ -155,6 +166,7 @@ type WireMessage =
       fc?: number;
       cc?: number;
       hf?: number;
+      av?: string;
     }
   | { t: 'c'; id: string; seq: number; n: string; c: number; m: string }
   | { t: 'e'; id: string; seq: number; n: string; c: number; em: MpEmoteId }
@@ -273,6 +285,8 @@ export class MultiplayerClient {
   public readonly selfId = generateRandomId(8);
   private selfName: string;
   private selfColorIdx: number;
+  private selfAvatar: AvatarConfig;
+  private selfAvatarPacked: string;
   private selfHighFives = loadHighFiveCount();
   private roomId: string;
   private enabled = true;
@@ -296,7 +310,9 @@ export class MultiplayerClient {
   constructor(initialRoom: string | null, private readonly handlers: MultiplayerHandlers) {
     const profile = loadProfile();
     this.selfName = profile.name;
-    this.selfColorIdx = profile.colorIdx;
+    this.selfAvatar = loadAvatarConfig(profile.colorIdx);
+    this.selfColorIdx = this.selfAvatar.colorIdx;
+    this.selfAvatarPacked = packAvatarConfig(this.selfAvatar);
     this.roomId = sanitizeRoomId(initialRoom);
 
     this.mqtt = new MqttWsClient({
@@ -407,9 +423,30 @@ export class MultiplayerClient {
   public setProfile(name: string, colorIdx: number): void {
     this.selfName = sanitizeNickname(name);
     this.selfColorIdx = Math.max(0, Math.min(HERO_PALETTES.length - 1, Math.floor(colorIdx)));
+    this.selfAvatar = sanitizeAvatarConfig({ ...this.selfAvatar, colorIdx: this.selfColorIdx }, this.selfColorIdx);
+    this.selfAvatarPacked = packAvatarConfig(this.selfAvatar);
     saveProfile(this.selfName, this.selfColorIdx);
+    saveAvatarConfig(this.selfAvatar);
     this.forceBroadcastNext = true;
     this.emitSnapshot();
+  }
+
+  public setAvatar(next: Partial<AvatarConfig>, name?: string): AvatarConfig {
+    if (typeof name === 'string') {
+      this.selfName = sanitizeNickname(name);
+    }
+    this.selfAvatar = sanitizeAvatarConfig({ ...this.selfAvatar, ...next }, this.selfColorIdx);
+    this.selfColorIdx = this.selfAvatar.colorIdx;
+    this.selfAvatarPacked = packAvatarConfig(this.selfAvatar);
+    saveProfile(this.selfName, this.selfColorIdx);
+    saveAvatarConfig(this.selfAvatar);
+    this.forceBroadcastNext = true;
+    this.emitSnapshot();
+    return { ...this.selfAvatar };
+  }
+
+  public getAvatar(): AvatarConfig {
+    return { ...this.selfAvatar };
   }
 
   public getHighFiveCount(): number {
@@ -437,6 +474,7 @@ export class MultiplayerClient {
       selfId: this.selfId,
       selfName: this.selfName,
       selfColorIdx: this.selfColorIdx,
+      selfAvatar: { ...this.selfAvatar },
       selfHighFives: this.selfHighFives,
       roomId: this.roomId,
       roomLabel: labels.label,
@@ -495,6 +533,7 @@ export class MultiplayerClient {
     if (pose.fc) msg.fc = pose.fc;
     if (pose.cc) msg.cc = pose.cc;
     if (pose.hf) msg.hf = pose.hf;
+    msg.av = this.selfAvatarPacked;
 
     this.transmit(msg);
   }
@@ -648,11 +687,16 @@ export class MultiplayerClient {
       const fc = typeof msg.fc === 'number' && Number.isFinite(msg.fc) ? Math.max(0, Math.floor(msg.fc)) : 0;
       const cc = typeof msg.cc === 'number' && Number.isFinite(msg.cc) ? Math.max(0, Math.floor(msg.cc)) : 0;
       const hf = typeof msg.hf === 'number' && Number.isFinite(msg.hf) ? Math.max(0, Math.floor(msg.hf)) : 0;
+      const colorIdx =
+        typeof msg.c === 'number' && msg.c >= 0 && msg.c < HERO_PALETTES.length ? Math.floor(msg.c) : 0;
+      const avatar = unpackAvatarConfig(msg.av, colorIdx);
+      const avPacked = packAvatarConfig(avatar);
       const summary: RemotePeerSummary = {
         id: msg.id,
         name: sanitizeNickname(msg.n || '旅人'),
-        colorIdx:
-          typeof msg.c === 'number' && msg.c >= 0 && msg.c < HERO_PALETTES.length ? Math.floor(msg.c) : 0,
+        colorIdx: avatar.colorIdx,
+        avatar,
+        avPacked,
         x: Number.isFinite(msg.x) ? msg.x : 68,
         y: Number.isFinite(msg.y) ? msg.y : 1.3,
         z: Number.isFinite(msg.z) ? msg.z : 66,
@@ -669,6 +713,7 @@ export class MultiplayerClient {
         !prevPeer ||
         prevPeer.name !== summary.name ||
         prevPeer.colorIdx !== summary.colorIdx ||
+        prevPeer.avPacked !== summary.avPacked ||
         prevPeer.fc !== summary.fc ||
         prevPeer.cc !== summary.cc ||
         prevPeer.hf !== summary.hf;

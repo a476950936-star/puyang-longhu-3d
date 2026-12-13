@@ -148,6 +148,7 @@ export class PlayerController {
 
   private playMode = false;
   private dronePiloting = false;
+  private wardrobePreview = false;
   private droneLookPitch = -0.25;
   private activity: PlayerActivity = 'run';
   private fireworkStyle: FireworkStyle = 'dragon';
@@ -314,9 +315,9 @@ export class PlayerController {
     this.syncFerryPose();
     this.group.add(this.ferryGroup);
 
-    // 键盘监听（游玩模式生效，无人机接管时让出 WASD）
+    // 键盘监听（游玩模式生效，无人机或换装间接管时让出 WASD）
     this.onKeyDownBound = (e: KeyboardEvent) => {
-      if (!this.playMode || this.dronePiloting) return;
+      if (!this.playMode || this.dronePiloting || this.wardrobePreview) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const code = e.code;
       if (
@@ -582,6 +583,35 @@ export class PlayerController {
       return 'boarded';
     }
     return 'waiting';
+  }
+
+  public setWardrobePreview(active: boolean, previewYaw?: number): void {
+    this.wardrobePreview = active;
+    if (active) {
+      this.keys.clear();
+      this.joyX = 0;
+      this.joyY = 0;
+      this.moveTarget = null;
+      if (this.activity === 'bike') this.dismountBike();
+      if (this.activity === 'row' || this.activity === 'ferry' || this.activity === 'ride_dragon') {
+        this.disembarkBoat();
+      }
+      this.stopFishing();
+      if (this.activity === 'swim') {
+        this.position.set(68, getWalkableHeight(68, 66, { allowBridge: false }) + 0.06, 66);
+        this.activity = 'run';
+        this.grounded = true;
+      } else {
+        this.position.y = getWalkableHeight(this.position.x, this.position.z, { allowBridge: this.onBridge, currentY: this.position.y }) + 0.06;
+      }
+      if (typeof previewYaw === 'number') {
+        this.yaw = previewYaw;
+      }
+    }
+  }
+
+  public setPreviewYaw(yaw: number): void {
+    this.yaw = yaw;
   }
 
   public setDronePiloting(active: boolean, droneWorldPos?: THREE.Vector3): void {
@@ -1135,16 +1165,20 @@ export class PlayerController {
       this.audioRef
     );
 
-    // 非游玩/或无人机接管时，主角保持当前站立/持遥控器姿态
-    if (!this.playMode || this.dronePiloting) {
+    // 非游玩 / 无人机 / 换装间展示态，主角保持站立并允许试做挥手欢呼动作
+    if (!this.playMode || this.dronePiloting || this.wardrobePreview) {
+      if (this.celebrateTimer > 0) this.celebrateTimer = Math.max(0, this.celebrateTimer - dt);
+      if (this.waveTimer > 0) this.waveTimer = Math.max(0, this.waveTimer - dt);
       const animState: HeroAnimState = this.dronePiloting ? 'drone' : 'idle';
+      this.heroGroup.rotation.order = 'XYZ';
       this.heroGroup.position.copy(this.position);
-      this.heroGroup.rotation.y = this.yaw;
+      this.heroGroup.rotation.set(0, this.yaw, 0);
       this.hero.updatePose(animState, dt, {
         elapsed,
         walkPhase: 0,
         sprinting: false,
-        celebrating: false,
+        celebrating: this.celebrateTimer > 0,
+        waving: this.waveTimer > 0,
         oarPhase: 0,
         fishBite: false,
         pedalAngle: 0,

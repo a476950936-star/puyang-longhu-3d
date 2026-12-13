@@ -25,6 +25,7 @@ export interface MultiplayerPanelCallbacks {
   onTriggerRally: () => void;
   onTriggerCountdownFireworks: () => void;
   onCapturePostcard: () => void;
+  onOpenWardrobe: () => void;
   getSelfStats: () => { fc: number; cc: number; hf: number };
   getSelfWorldPos: () => THREE.Vector3;
 }
@@ -156,10 +157,16 @@ export class MultiplayerPanel {
     const chatHeadBtns = document.createElement('div');
     chatHeadBtns.className = 'mp-chat-head-btns';
 
+    const wardrobeMiniBtn = document.createElement('button');
+    wardrobeMiniBtn.type = 'button';
+    wardrobeMiniBtn.className = 'mp-mini-btn';
+    wardrobeMiniBtn.textContent = '👗换装';
+    wardrobeMiniBtn.addEventListener('click', () => this.callbacks.onOpenWardrobe());
+
     const roomMiniBtn = document.createElement('button');
     roomMiniBtn.type = 'button';
     roomMiniBtn.className = 'mp-mini-btn';
-    roomMiniBtn.textContent = '换房/换装';
+    roomMiniBtn.textContent = '换房';
     roomMiniBtn.addEventListener('click', () => this.openDialog());
 
     const foldBtn = document.createElement('button');
@@ -168,7 +175,7 @@ export class MultiplayerPanel {
     foldBtn.textContent = '收起';
     foldBtn.addEventListener('click', () => this.setChatCollapsed(true));
 
-    chatHeadBtns.append(roomMiniBtn, foldBtn);
+    chatHeadBtns.append(wardrobeMiniBtn, roomMiniBtn, foldBtn);
     chatHead.append(chatTitle, chatHeadBtns);
 
     this.chatList = document.createElement('div');
@@ -385,7 +392,16 @@ export class MultiplayerPanel {
       this.paletteButtons.push(pb);
       paletteRow.appendChild(pb);
     });
-    profileSec.append(profileLabel, profileRow, paletteRow);
+    const openWardrobeBtn = document.createElement('button');
+    openWardrobeBtn.type = 'button';
+    openWardrobeBtn.className = 'mp-chip-btn primary';
+    openWardrobeBtn.textContent = '👗 进入 3D 换装间（定制性别/帽/镜/衣/鞋/配饰）';
+    openWardrobeBtn.addEventListener('click', () => {
+      this.closeDialog();
+      this.callbacks.onOpenWardrobe();
+    });
+
+    profileSec.append(profileLabel, profileRow, paletteRow, openWardrobeBtn);
 
     // 房间切换与邀请链接
     const roomSec = document.createElement('div');

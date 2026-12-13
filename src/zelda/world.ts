@@ -163,6 +163,7 @@ export function createLonghuWorld(): LonghuWorldModule {
       ...lanterns.aoSkipObjects,
       ...seasonalEffects.aoSkipObjects,
       ...cicadaHunt.aoSkipObjects,
+      ...player.hero.aoSkipObjects,
       ...remotePlayers.aoSkipObjects,
       ...socialFx.aoSkipObjects,
     ],
